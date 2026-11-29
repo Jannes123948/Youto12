@@ -5,8 +5,8 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 
 - Repo (privat): https://github.com/Jannes123948/Youto12
 - Releases: `v0.0.1` (Invidious), `v0.0.2` (InnerTube + Shorts), `v0.0.3` (DASH→HLS), `v0.0.4` (Anmeldung,
-  Qualitätsstufen, Hintergrund-Fix), `v0.0.5` (neue Oberfläche mit Mini-Player), `v0.0.5.5` (aktuell, Android-VR ohne PO-Token,
-  Shorts-Ersatzquellen, Anmelde-Fix), jeweils mit unsignierter `Youto12.ipa`
+  Qualitätsstufen, Hintergrund-Fix), `v0.0.5` (neue Oberfläche mit Mini-Player), `v0.0.5.5` (Android-VR ohne PO-Token,
+  Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (aktuell, Shorts: normale Tonspur, Zeitlimit), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -117,3 +117,4 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
 - **0.0.5.5**: Wiedergabe zuerst über Android-VR (kein PO-Token → Fix für Abbruch bei 1:02, ungetestet), 403 → sofort
   neu laden; Shorts: Ersatzkette Android-Client HLS → MP4 360p, Fehlerliste statt endlosem Laden; Anmeldung mit echter
   iOS-Kennung + Knopf „Ansicht“ (PC-Firefox / Mac-Safari). Echtes YouTube-Logo abgelehnt (Marke).
+- **0.0.5.6**: Shorts: normale Tonspur statt drc/vb-Variante (`xtags`), 20 s Zeitlimit je Quelle.
