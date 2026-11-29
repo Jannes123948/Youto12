@@ -41,7 +41,10 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   sondern nur `adaptiveFormats` (fMP4 mit `initRange`/`indexRange`). ANDROID_VR verlangt oft eine Bot-Prüfung.
   Deshalb `DashHLS` (in `HLS.swift`): sidx jeder Spur per Range-Request lesen, daraus fMP4-HLS mit `#EXT-X-MAP` +
   `#EXT-X-BYTERANGE` bauen (avc1-Spuren je Qualitätsstufe + Standard-Audio, `audioTrack.audioIsDefault`).
-  Reihenfolge in `player()`: YouTube-HLS → eigenes HLS aus DASH → ANDROID_VR. `Settings.streamSource` kann das erzwingen.
+  Reihenfolge in `player()` (seit nach 0.0.5): **ANDROID_VR** (DASH → eigenes HLS, braucht kein PO-Token; lehnt Shorts
+  mit LOGIN_REQUIRED ab) → iOS: YouTube-HLS → iOS: eigenes HLS aus DASH (iOS-Streams brauchen eigentlich PO-Token →
+  vermutlich Ursache für 1:02) → VR-MP4. `Settings.streamSource` (Schlüssel `streamSource2`) kann das erzwingen.
+  HTTP 403 im AVPlayer-Fehlerlog → sofortige Wiederaufnahme, auch wenn der Ton noch läuft.
 - **Offenes Problem (0.0.4):** Beim Nutzer stoppten **alle Videos genau bei 1:02**. Von Windows aus ließen sich alle Segmente
   laden (auch zeitversetzt über 2 Minuten) → nicht reproduzierbar. Vermutung: YouTube sperrt ohne PO-Token ab ~1 Minute
   (gerät-/IP-abhängig). 0.0.5: automatische Wiederaufnahme in `PlayerManager` (Stall/Fehler → frische URLs, gleiche
