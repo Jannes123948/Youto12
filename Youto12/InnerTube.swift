@@ -557,34 +557,58 @@ final class InnerTube {
             case .failure(let e):
                 reason = e.localizedDescription
             }
-            if reason == nil, let d = details, d.hlsURL != nil {
-                self.loadMaster(d, done: done)
+            if reason == nil, let d = details, d.hlsURL != nil || !d.dash.isEmpty {
+                self.prepareStreams(d) { prepared in
+                    if prepared.master != nil {
+                        DispatchQueue.main.async { done(.success(prepared)) }
+                    } else {
+                        self.fallback(id, body, details: prepared, reason: nil, done: done)
+                    }
+                }
                 return
             }
-            self.post("player", self.androidVR, body) { r2 in
-                if case .success(let j2) = r2, InnerTube.unplayableReason(j2) == nil,
-                   var d2 = InnerTube.parsePlayer(j2, id: id) {
-                    if let d = details {
-                        if !d.description.isEmpty { d2.description = d.description }
-                        if d2.hlsURL == nil { d2.hlsURL = d.hlsURL }
-                        if d2.audioURL == nil { d2.audioURL = d.audioURL }
-                    }
-                    if d2.hlsURL != nil {
-                        self.loadMaster(d2, done: done)
-                    } else {
-                        DispatchQueue.main.async { done(.success(d2)) }
-                    }
-                } else {
-                    let msg = reason ?? "Dieses Video kann nicht abgespielt werden."
-                    DispatchQueue.main.async { done(.failure(APIError.message(msg))) }
+            self.fallback(id, body, details: details, reason: reason, done: done)
+        }
+    }
+
+    /// ANDROID_VR as a last resort (MP4 360p). Often requires a bot check.
+    private func fallback(_ id: String, _ body: JSONDict, details: VideoDetails?, reason: String?,
+                          done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        post("player", androidVR, body) { r2 in
+            if case .success(let j2) = r2, InnerTube.unplayableReason(j2) == nil,
+               var d2 = InnerTube.parsePlayer(j2, id: id) {
+                if let d = details {
+                    if !d.description.isEmpty { d2.description = d.description }
+                    if d2.audioURL == nil { d2.audioURL = d.audioURL }
                 }
+                self.prepareStreams(d2) { prepared in
+                    DispatchQueue.main.async { done(.success(prepared)) }
+                }
+            } else if let d = details, d.audioURL != nil || d.muxedURL != nil {
+                DispatchQueue.main.async { done(.success(d)) }
+            } else {
+                var msg = reason ?? "Dieses Video kann nicht abgespielt werden."
+                if case .success(let j2) = r2, reason == nil, let r = InnerTube.unplayableReason(j2) { msg = r }
+                DispatchQueue.main.async { done(.failure(APIError.message(msg))) }
             }
         }
     }
 
-    private func loadMaster(_ d: VideoDetails, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+    /// Prefer YouTube's HLS; otherwise build our own HLS from the DASH tracks. Calls back on a background thread.
+    private func prepareStreams(_ d: VideoDetails, done: @escaping (VideoDetails) -> Void) {
+        let fromDash: (VideoDetails) -> Void = { d in
+            guard !d.dash.isEmpty else {
+                done(d)
+                return
+            }
+            DashHLS.build(d.dash, session: self.session) { master in
+                var out = d
+                out.master = master
+                done(out)
+            }
+        }
         guard let url = d.hlsURL else {
-            DispatchQueue.main.async { done(.success(d)) }
+            fromDash(d)
             return
         }
         session.dataTask(with: url) { data, _, _ in
@@ -592,7 +616,7 @@ final class InnerTube {
             if let data = data, let text = String(data: data, encoding: .utf8) {
                 out.master = HLSMaster(text: text)
             }
-            DispatchQueue.main.async { done(.success(out)) }
+            if out.master == nil { fromDash(out) } else { done(out) }
         }.resume()
     }
 
@@ -623,7 +647,41 @@ final class InnerTube {
             .filter { (($0["mimeType"] as? String) ?? "").hasPrefix("audio/mp4") && $0["url"] is String }
             .sorted { (($0["bitrate"] as? Int) ?? 0) > (($1["bitrate"] as? Int) ?? 0) }
         if let s = audio.first?["url"] as? String { d.audioURL = URL(string: s) }
+        d.dash = adaptive.compactMap { dashFormat($0) }
+        // Bei mehreren Tonspuren (Synchronisationen) nur die Standardspur behalten
+        let defaults = Set(adaptive.compactMap { f -> Int? in
+            guard (J.path(f, "audioTrack", "audioIsDefault") as? Bool) == true else { return nil }
+            return f["itag"] as? Int
+        })
+        if !defaults.isEmpty {
+            var seen = Set<Int>()
+            d.dash = zip(adaptive, adaptive.map { dashFormat($0) }).compactMap { pair -> DashFormat? in
+                guard let f = pair.1 else { return nil }
+                if f.isAudio {
+                    let isDefault = (J.path(pair.0, "audioTrack", "audioIsDefault") as? Bool) ?? true
+                    if !isDefault || seen.contains(f.itag) { return nil }
+                    seen.insert(f.itag)
+                }
+                return f
+            }
+        }
         return d
+    }
+
+    private static func dashFormat(_ f: JSONDict) -> DashFormat? {
+        guard let s = f["url"] as? String, let url = URL(string: s),
+              let itag = f["itag"] as? Int,
+              let mime = f["mimeType"] as? String,
+              let initEnd = Int((J.path(f, "initRange", "end") as? String) ?? ""),
+              let indexStart = Int((J.path(f, "indexRange", "start") as? String) ?? ""),
+              let indexEnd = Int((J.path(f, "indexRange", "end") as? String) ?? ""),
+              indexEnd > indexStart else { return nil }
+        guard mime.hasPrefix("video/mp4") || mime.hasPrefix("audio/mp4") else { return nil }
+        let codecs = HLSMaster.attribute(mime, "codecs") ?? ""
+        return DashFormat(url: url, itag: itag, codecs: codecs, isAudio: mime.hasPrefix("audio"),
+                          width: (f["width"] as? Int) ?? 0, height: (f["height"] as? Int) ?? 0,
+                          bitrate: (f["bitrate"] as? Int) ?? 0,
+                          initEnd: initEnd, indexStart: indexStart, indexEnd: indexEnd)
     }
 
     /// Player-Daten und Infos (Kanal, ähnliche Videos) parallel laden.

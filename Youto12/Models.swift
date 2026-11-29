@@ -26,6 +26,11 @@ struct Video: Codable {
         return URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
     }
 
+    /// Hochkant-Vorschaubild für Shorts (Originalformat ohne Balken).
+    var portraitThumbnailURL: URL? {
+        return URL(string: "https://i.ytimg.com/vi/\(videoId)/oar2.jpg")
+    }
+
     var shareURL: URL? {
         if isShort == true { return URL(string: "https://www.youtube.com/shorts/\(videoId)") }
         return URL(string: "https://www.youtube.com/watch?v=\(videoId)")
@@ -66,6 +71,7 @@ struct VideoDetails {
     var master: HLSMaster?
     var muxedURL: URL?
     var audioURL: URL?
+    var dash: [DashFormat] = []
     var recommended: [Video] = []
 
     init(video: Video) {

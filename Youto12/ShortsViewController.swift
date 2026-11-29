@@ -137,7 +137,9 @@ final class ShortCell: UICollectionViewCell {
     }
 
     func configure(_ v: Video, favorite: Bool) {
-        thumb.setURL(v.largeThumbnailURL)
+        let portrait = v.isShort == true
+        thumb.contentMode = portrait ? .scaleAspectFill : .scaleAspectFit
+        thumb.setURL(portrait ? v.portraitThumbnailURL : v.largeThumbnailURL)
         titleLabel.text = v.title
         var meta: [String] = []
         if let a = v.author, !a.isEmpty { meta.append(a) }
@@ -146,6 +148,11 @@ final class ShortCell: UICollectionViewCell {
         favButton.setTitle(favorite ? "♥" : "♡", for: .normal)
         favButton.titleLabel?.font = UIFont.systemFont(ofSize: 24)
         channelButton.isHidden = v.authorId == nil
+    }
+
+    /// Fill the screen with portrait videos (like Shorts), show landscape videos in full.
+    func setFill(_ fill: Bool) {
+        playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
     }
 
     func setLoading(_ on: Bool) {
@@ -441,6 +448,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
                 let (item, hlsLoader) = Streams.makeItem(o, d)
                 self.loader = hlsLoader
                 self.player.replaceCurrentItem(with: item)
+                cell?.setFill(d.master?.isPortrait ?? (v.isShort == true))
                 cell?.playerLayer.player = self.player
                 if self.isVisible { self.player.play() }
                 var h = v

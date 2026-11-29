@@ -1,8 +1,8 @@
 import Foundation
 import AVFoundation
 
-/// HLS master manifest from YouTube. iOS 12 cannot play VP9, so only H.264 variants (avc1) are kept.
-/// Choosing a quality means serving a master playlist that contains only that resolution.
+/// HLS master for AVPlayer. Either YouTube's own (filtered to H.264, since iOS 12 cannot play VP9)
+/// or built from DASH tracks (see `DashHLS`). Choosing a quality = serving a master playlist with only that resolution.
 final class HLSMaster {
     struct Variant {
         let info: String
@@ -13,11 +13,25 @@ final class HLSMaster {
 
     let header: [String]
     let variants: [Variant]
+    /// Audio-only variant (only for the self-built DASH master).
+    let audioVariant: Variant?
+    /// Additional playlists served via `HLSLoader` (key = file name in the URL).
+    let media: [String: String]
+    let isPortrait: Bool
 
-    init?(text: String) {
+    init(header: [String], variants: [Variant], audioVariant: Variant?, media: [String: String], isPortrait: Bool) {
+        self.header = header
+        self.variants = variants
+        self.audioVariant = audioVariant
+        self.media = media
+        self.isPortrait = isPortrait
+    }
+
+    convenience init?(text: String) {
         guard text.hasPrefix("#EXTM3U") else { return nil }
         var header: [String] = []
         var variants: [Variant] = []
+        var portrait = false
         let lines = text.components(separatedBy: .newlines)
         var i = 0
         while i < lines.count {
@@ -28,7 +42,9 @@ final class HLSMaster {
                 if j < lines.count {
                     let codecs = HLSMaster.attribute(line, "CODECS") ?? ""
                     if codecs.isEmpty || codecs.contains("avc1") {
-                        variants.append(Variant(info: line, uri: lines[j], height: HLSMaster.height(line),
+                        let (w, h) = HLSMaster.resolution(line)
+                        if variants.isEmpty { portrait = h > w }
+                        variants.append(Variant(info: line, uri: lines[j], height: min(w, h),
                                                 bandwidth: Int(HLSMaster.attribute(line, "BANDWIDTH") ?? "") ?? 0))
                     }
                 }
@@ -39,11 +55,10 @@ final class HLSMaster {
             i += 1
         }
         guard !variants.isEmpty else { return nil }
-        self.header = header
-        self.variants = variants
+        self.init(header: header, variants: variants, audioVariant: nil, media: [:], isPortrait: portrait)
     }
 
-    /// Available heights (for portrait shorts, the shorter side), highest first.
+    /// Available heights (for portrait videos, the shorter side), highest first.
     var heights: [Int] {
         return Array(Set(variants.map { $0.height }.filter { $0 > 0 })).sorted(by: >)
     }
@@ -54,9 +69,20 @@ final class HLSMaster {
             let fitting = variants.filter { $0.height <= maxH }
             if let best = fitting.map({ $0.height }).max() {
                 chosen = fitting.filter { $0.height == best }
+            } else if let lowest = variants.map({ $0.height }).min() {
+                chosen = variants.filter { $0.height == lowest }
             }
         }
-        var out = header
+        return render(chosen)
+    }
+
+    func audioPlaylist() -> String? {
+        guard let a = audioVariant else { return nil }
+        return render([a], header: header.filter { !$0.hasPrefix("#EXT-X-MEDIA") })
+    }
+
+    private func render(_ chosen: [Variant], header: [String]? = nil) -> String {
+        var out = header ?? self.header
         for v in chosen {
             out.append(v.info)
             out.append(v.uri)
@@ -64,7 +90,7 @@ final class HLSMaster {
         return out.joined(separator: "\n") + "\n"
     }
 
-    private static func attribute(_ line: String, _ name: String) -> String? {
+    static func attribute(_ line: String, _ name: String) -> String? {
         guard let r = line.range(of: name + "=") else { return nil }
         let rest = line[r.upperBound...]
         if rest.hasPrefix("\"") {
@@ -75,28 +101,210 @@ final class HLSMaster {
         return String(rest.prefix(while: { $0 != "," }))
     }
 
-    private static func height(_ line: String) -> Int {
-        guard let res = attribute(line, "RESOLUTION") else { return 0 }
+    private static func resolution(_ line: String) -> (Int, Int) {
+        guard let res = attribute(line, "RESOLUTION") else { return (0, 0) }
         let parts = res.split(separator: "x").compactMap { Int($0) }
-        guard parts.count == 2 else { return 0 }
-        return min(parts[0], parts[1])
+        guard parts.count == 2 else { return (0, 0) }
+        return (parts[0], parts[1])
     }
 }
 
-/// Serves the customized master playlist to AVPlayer via its own URL scheme.
+// MARK: - DASH → HLS
+
+/// A separate video or audio track from YouTube (fragmented MP4 with a sidx index).
+struct DashFormat {
+    let url: URL
+    let itag: Int
+    let codecs: String
+    let isAudio: Bool
+    let width: Int
+    let height: Int
+    let bitrate: Int
+    let initEnd: Int
+    let indexStart: Int
+    let indexEnd: Int
+}
+
+/// Builds HLS playlists from DASH tracks: reads the segment index (sidx) of each track
+/// and describes the segments as byte ranges (#EXT-X-BYTERANGE, fMP4 with #EXT-X-MAP).
+enum DashHLS {
+    private static let scheme = HLSLoader.scheme
+
+    static func build(_ formats: [DashFormat], session: URLSession, done: @escaping (HLSMaster?) -> Void) {
+        let videos = formats.filter { !$0.isAudio && $0.codecs.hasPrefix("avc1") }
+        let audio = formats.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }
+            .sorted { $0.bitrate > $1.bitrate }.first
+        guard let a = audio, !videos.isEmpty else {
+            done(nil)
+            return
+        }
+        // pro Höhe nur eine Spur
+        var byHeight: [Int: DashFormat] = [:]
+        for v in videos {
+            let h = min(v.width, v.height)
+            if let old = byHeight[h], old.bitrate >= v.bitrate { continue }
+            byHeight[h] = v
+        }
+        let chosen = Array(byHeight.values)
+        let all = chosen + [a]
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var playlists: [Int: String] = [:]
+        for f in all {
+            group.enter()
+            segments(f, session: session) { segs in
+                if let segs = segs, !segs.isEmpty {
+                    let text = mediaPlaylist(f, segs)
+                    lock.lock()
+                    playlists[f.itag] = text
+                    lock.unlock()
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .global()) {
+            guard let audioText = playlists[a.itag] else {
+                done(nil)
+                return
+            }
+            var media: [String: String] = ["audio.m3u8": audioText]
+            let header = [
+                "#EXTM3U",
+                "#EXT-X-VERSION:7",
+                "#EXT-X-INDEPENDENT-SEGMENTS",
+                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Ton\",DEFAULT=YES,AUTOSELECT=YES,URI=\"\(scheme)://dash/audio.m3u8\""
+            ]
+            var variants: [HLSMaster.Variant] = []
+            var portrait = false
+            for v in chosen.sorted(by: { min($0.width, $0.height) > min($1.width, $1.height) }) {
+                guard let text = playlists[v.itag] else { continue }
+                let name = "video\(v.itag).m3u8"
+                media[name] = text
+                let info = "#EXT-X-STREAM-INF:BANDWIDTH=\(v.bitrate + a.bitrate),CODECS=\"\(v.codecs),\(a.codecs)\",RESOLUTION=\(v.width)x\(v.height),AUDIO=\"aud\""
+                if variants.isEmpty { portrait = v.height > v.width }
+                variants.append(HLSMaster.Variant(info: info, uri: "\(scheme)://dash/\(name)",
+                                                  height: min(v.width, v.height), bandwidth: v.bitrate + a.bitrate))
+            }
+            guard !variants.isEmpty else {
+                done(nil)
+                return
+            }
+            let audioOnly = HLSMaster.Variant(info: "#EXT-X-STREAM-INF:BANDWIDTH=\(a.bitrate),CODECS=\"\(a.codecs)\"",
+                                              uri: "\(scheme)://dash/audio.m3u8", height: 0, bandwidth: a.bitrate)
+            done(HLSMaster(header: header, variants: variants, audioVariant: audioOnly, media: media, isPortrait: portrait))
+        }
+    }
+
+    private struct Segment {
+        let offset: Int
+        let size: Int
+        let duration: Double
+    }
+
+    private static func segments(_ f: DashFormat, session: URLSession, done: @escaping ([Segment]?) -> Void) {
+        var req = URLRequest(url: f.url)
+        req.setValue("bytes=\(f.indexStart)-\(f.indexEnd)", forHTTPHeaderField: "Range")
+        session.dataTask(with: req) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard let data = data, code == 206 || code == 200 else {
+                done(nil)
+                return
+            }
+            done(parseSidx([UInt8](data.prefix(f.indexEnd - f.indexStart + 1)), anchor: f.indexEnd + 1))
+        }.resume()
+    }
+
+    /// ISO/IEC 14496-12 segment index box: offsets relative to the first byte after the box.
+    private static func parseSidx(_ b: [UInt8], anchor: Int) -> [Segment]? {
+        func u16(_ p: Int) -> Int { return Int(b[p]) << 8 | Int(b[p + 1]) }
+        func u32(_ p: Int) -> Int { return Int(b[p]) << 24 | Int(b[p + 1]) << 16 | Int(b[p + 2]) << 8 | Int(b[p + 3]) }
+        guard b.count >= 32, b[4] == 0x73, b[5] == 0x69, b[6] == 0x64, b[7] == 0x78 else { return nil }  // "sidx"
+        var p = 8
+        let version = b[p]
+        p += 4                  // version + flags
+        p += 4                  // reference_ID
+        let timescale = u32(p)
+        p += 4
+        var firstOffset = 0
+        if version == 0 {
+            p += 4              // earliest_presentation_time
+            firstOffset = u32(p)
+            p += 4
+        } else {
+            guard b.count >= p + 16 else { return nil }
+            p += 8
+            firstOffset = u32(p) << 32 | u32(p + 4)
+            p += 8
+        }
+        p += 2                  // reserved
+        guard p + 2 <= b.count, timescale > 0 else { return nil }
+        let count = u16(p)
+        p += 2
+        var out: [Segment] = []
+        var offset = anchor + firstOffset
+        for _ in 0..<count {
+            guard p + 12 <= b.count else { break }
+            let size = u32(p) & 0x7fff_ffff
+            let duration = Double(u32(p + 4)) / Double(timescale)
+            p += 12
+            out.append(Segment(offset: offset, size: size, duration: duration))
+            offset += size
+        }
+        return out
+    }
+
+    private static func mediaPlaylist(_ f: DashFormat, _ segs: [Segment]) -> String {
+        let target = Int((segs.map { $0.duration }.max() ?? 5).rounded(.up))
+        let url = f.url.absoluteString
+        var lines = [
+            "#EXTM3U",
+            "#EXT-X-VERSION:7",
+            "#EXT-X-TARGETDURATION:\(max(1, target))",
+            "#EXT-X-MEDIA-SEQUENCE:0",
+            "#EXT-X-PLAYLIST-TYPE:VOD",
+            "#EXT-X-INDEPENDENT-SEGMENTS",
+            "#EXT-X-MAP:URI=\"\(url)\",BYTERANGE=\"\(f.initEnd + 1)@0\""
+        ]
+        for s in segs {
+            lines.append(String(format: "#EXTINF:%.3f,", s.duration))
+            lines.append("#EXT-X-BYTERANGE:\(s.size)@\(s.offset)")
+            lines.append(url)
+        }
+        lines.append("#EXT-X-ENDLIST")
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+// MARK: - Loader
+
+/// Serves our own playlists to AVPlayer via a custom URL scheme.
 final class HLSLoader: NSObject, AVAssetResourceLoaderDelegate {
     static let scheme = "youto12hls"
     static let queue = DispatchQueue(label: "youto12.hls")
 
-    private let data: Data
+    private let master: Data
+    private let media: [String: Data]
 
-    init(playlist: String) {
-        data = Data(playlist.utf8)
+    init(playlist: String, media: [String: String] = [:]) {
+        master = Data(playlist.utf8)
+        var m: [String: Data] = [:]
+        for (k, v) in media { m[k] = Data(v.utf8) }
+        self.media = m
     }
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
                         shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
-        guard loadingRequest.request.url?.scheme == HLSLoader.scheme else { return false }
+        guard let url = loadingRequest.request.url, url.scheme == HLSLoader.scheme else { return false }
+        let data: Data
+        if url.host == "dash" {
+            guard let d = media[url.lastPathComponent] else {
+                loadingRequest.finishLoading(with: NSError(domain: "Youto12", code: 404, userInfo: nil))
+                return true
+            }
+            data = d
+        } else {
+            data = master
+        }
         loadingRequest.dataRequest?.respond(with: data)
         loadingRequest.finishLoading()
         return true

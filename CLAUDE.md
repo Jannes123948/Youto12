@@ -4,7 +4,7 @@ YouTube-Client für **iOS 12+** (UIKit, Swift 5). Datenquelle: **InnerTube** (Yo
 Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 
 - Repo (privat): https://github.com/Jannes123948/Youto12
-- Releases: `v0.0.1` (Invidious), `v0.0.2` (aktuell, InnerTube + Shorts), jeweils mit unsignierter `Youto12.ipa`
+- Releases: `v0.0.1` (Invidious), `v0.0.2` (InnerTube + Shorts), `v0.0.3` (aktuell, DASH→HLS), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -19,6 +19,11 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   `reelItemRenderer`, `channelRenderer`, `continuationItemRenderer` → Token.
 - **Player:** **IOS-Client** (20.10.4) liefert `hlsManifestUrl` ohne Signatur/PO-Token (getestet). Fallback **ANDROID_VR**
   (1.62.27) mit MP4 itag 18 + Audio itag 140. Stream-URLs sind an die IP des Geräts gebunden, deshalb holt das Gerät sie selbst.
+- **Wichtig:** Der IOS-Client liefert bei Shorts **und** auf dem Gerät oft auch bei Videos **kein** `hlsManifestUrl`,
+  sondern nur `adaptiveFormats` (fMP4 mit `initRange`/`indexRange`). ANDROID_VR verlangt dann oft eine Bot-Prüfung.
+  Deshalb `DashHLS` (in `HLS.swift`): sidx jeder Spur per Range-Request lesen, daraus fMP4-HLS mit `#EXT-X-MAP` +
+  `#EXT-X-BYTERANGE` bauen (avc1-Spuren + Standard-Audio 140, `audioTrack.audioIsDefault`). Reihenfolge in `player()`:
+  YouTube-HLS → eigenes HLS aus DASH → ANDROID_VR.
 - **HLS** (`HLS.swift`): Master enthält avc1 **und** VP9. iOS 12 kann kein VP9, deshalb filtert `HLSMaster` auf avc1.
   Feste Qualität = Master mit nur dieser Auflösung, ausgeliefert über `HLSLoader` (AVAssetResourceLoader, Schema `youto12hls`).
 - **Abo-Feed:** RSS `feeds/videos.xml?channel_id=` (genaues Datum, Shorts erkennbar an `/shorts/`-Link), 10 Minuten Cache.
@@ -71,3 +76,5 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   Instanz-Auswahl und -Test.
 - **0.0.2**: Umstieg auf InnerTube (Invidious: HTTP 403). HLS bis 1080p mit Qualitätswahl, Shorts-Tab (Entdecken/Abos),
   Shorts in Suche und auf Kanalseiten, „Für dich“ aus dem Verlauf, Abo-Feed per RSS, Einstellungen in der Mediathek.
+- **0.0.3**: Wiedergabe-Fix („Video kann nicht abgespielt werden“ bei Shorts und Videos): eigenes HLS aus DASH-Spuren,
+  Option „Auto (direkt)“, Nur Audio über HLS; Shorts mit Hochkant-Vorschaubild (`oar2.jpg`) und bildschirmfüllend.

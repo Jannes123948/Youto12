@@ -5,6 +5,7 @@ import MediaPlayer
 struct StreamOption {
     enum Kind {
         case hls(Int?)
+        case hlsAudio
         case url(URL)
     }
 
@@ -23,13 +24,18 @@ enum Streams {
             for h in m.heights where h >= 144 {
                 out.append(StreamOption(label: "\(h)p", kind: .hls(h), height: h, audioOnly: false))
             }
-        } else if let u = d.hlsURL {
-            out.append(StreamOption(label: live ? "Live" : "Auto", kind: .url(u), height: 100_000, audioOnly: false))
+        }
+        if let u = d.hlsURL {
+            // YouTube's original stream without our own playlist, as a fallback
+            out.append(StreamOption(label: d.master == nil ? (live ? "Live" : "Auto") : "Auto (direkt)",
+                                    kind: .url(u), height: 99_999, audioOnly: false))
         }
         if let u = d.muxedURL {
             out.append(StreamOption(label: "360p (MP4)", kind: .url(u), height: 360, audioOnly: false))
         }
-        if let u = d.audioURL, !live {
+        if d.master?.audioVariant != nil {
+            out.append(StreamOption(label: "Nur Audio", kind: .hlsAudio, height: 0, audioOnly: true))
+        } else if let u = d.audioURL, !live {
             out.append(StreamOption(label: "Nur Audio", kind: .url(u), height: 0, audioOnly: true))
         }
         return out
@@ -54,9 +60,18 @@ enum Streams {
         switch o.kind {
         case .url(let u):
             return (AVPlayerItem(url: u), nil)
+        case .hlsAudio:
+            if let m = d.master, let text = m.audioPlaylist(),
+               let u = URL(string: "\(HLSLoader.scheme)://master/\(d.video.videoId)-audio.m3u8") {
+                let loader = HLSLoader(playlist: text, media: m.media)
+                let asset = AVURLAsset(url: u)
+                asset.resourceLoader.setDelegate(loader, queue: HLSLoader.queue)
+                return (AVPlayerItem(asset: asset), loader)
+            }
+            return (AVPlayerItem(url: URL(fileURLWithPath: "/dev/null")), nil)
         case .hls(let maxHeight):
             if let m = d.master, let u = URL(string: "\(HLSLoader.scheme)://master/\(d.video.videoId).m3u8") {
-                let loader = HLSLoader(playlist: m.playlist(maxHeight: maxHeight))
+                let loader = HLSLoader(playlist: m.playlist(maxHeight: maxHeight), media: m.media)
                 let asset = AVURLAsset(url: u)
                 asset.resourceLoader.setDelegate(loader, queue: HLSLoader.queue)
                 return (AVPlayerItem(asset: asset), loader)
