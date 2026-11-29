@@ -6,7 +6,8 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 - Repo (privat): https://github.com/Jannes123948/Youto12
 - Releases: `v0.0.1` (Invidious), `v0.0.2` (InnerTube + Shorts), `v0.0.3` (DASH→HLS), `v0.0.4` (Anmeldung,
   Qualitätsstufen, Hintergrund-Fix), `v0.0.5` (neue Oberfläche mit Mini-Player), `v0.0.5.5` (Android-VR ohne PO-Token,
-  Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (aktuell, lokaler Stream-Proxy, Shorts vorladen), jeweils mit unsignierter `Youto12.ipa`
+  Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
+  `v0.0.7` (aktuell, Shorts: erste 10 s vorladen, kein Neulade-Kreislauf), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -23,7 +24,12 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 - Qualitätsstufen wie bei YouTube: 144p, 240p, 360p, 480p, 720p60, 1080p60 (nur was das Video hat).
 - Keine abgeschnittenen Knopftexte (Knöpfe immer in Textbreite, Reihen scrollbar – nie `fillEqually`).
 - Shorts, Anmeldung mit Google für personalisierte Videos/Shorts, Hintergrund-Wiedergabe.
-- Version gibt der Nutzer vor; nach jedem Release CLAUDE.md und Memory aktualisieren.
+- Version gibt der Nutzer vor (auch vierstellig wie 0.0.5.5); nach jedem Release CLAUDE.md und Memory aktualisieren.
+- Release-Beschreibung mit Abschnitten **Neu / Behoben / Bekannt** (`gh release edit vX --notes-file`).
+- Nutzer schreibt kurz und ungeduldig; er will, dass Fehler selbst gefunden werden, statt Rückfragen. Trotzdem gezielt
+  nach ⚙ → „Stream-Infos“ fragen (dort steht die Quelle inkl. Grund, warum Android-VR abgelehnt hat).
+- Shorts: die nächsten 4 vorladen = **die ersten 10 s Video** (nicht nur die Daten).
+- Wunsch „echtes YouTube-Logo“ wurde abgelehnt (Marke) – eigenes Logo bleibt.
 
 ## Datenquelle (InnerTube, `InnerTube.swift`)
 
@@ -45,12 +51,34 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   Reihenfolge in `player()` (seit nach 0.0.5): **ANDROID_VR** (DASH → eigenes HLS, braucht kein PO-Token; lehnt Shorts
   mit LOGIN_REQUIRED ab) → iOS: YouTube-HLS → iOS: eigenes HLS aus DASH (iOS-Streams brauchen eigentlich PO-Token →
   vermutlich Ursache für 1:02) → VR-MP4. `Settings.streamSource` (Schlüssel `streamSource2`) kann das erzwingen.
-  HTTP 403 im AVPlayer-Fehlerlog → sofortige Wiederaufnahme, auch wenn der Ton noch läuft.
-- **Offenes Problem (0.0.4):** Beim Nutzer stoppten **alle Videos genau bei 1:02**. Von Windows aus ließen sich alle Segmente
-  laden (auch zeitversetzt über 2 Minuten) → nicht reproduzierbar. Vermutung: YouTube sperrt ohne PO-Token ab ~1 Minute
-  (gerät-/IP-abhängig). 0.0.5: automatische Wiederaufnahme in `PlayerManager` (Stall/Fehler → frische URLs, gleiche
-  Position, max. 40×), Fehlerlog unter ⚙ → „Stream-Infos“, Stream-Quelle umschaltbar. **Rückmeldung abwarten** (welche
-  Quelle funktioniert, was steht in Stream-Infos). Nächste Idee falls nötig: PO-Token (BotGuard) – aufwendig.
+  `sourceName` enthält bei iOS-Fallback den Grund, warum Android-VR abgelehnt hat (sichtbar in „Stream-Infos“).
+  Shorts zusätzlich: `playerAlternative` Schritt 1 = ANDROID-Client (DASH→HLS), Schritt 2 = ANDROID MP4 itag 18.
+  Getestet von Windows (11/2026): VR ok für Videos, **LOGIN_REQUIRED für alle Shorts** (alle VR-Versionen);
+  IOS/ANDROID ok für Shorts; IOS_MUSIC, ANDROID_MUSIC, IOS_CREATOR, ANDROID_UNPLUGGED → LOGIN_REQUIRED;
+  WEB/MWEB/TV → „Seite muss neu geladen werden“ (bräuchten signatureTimestamp + Signatur-Entschlüsselung).
+- Shorts-Tonspuren gibt es mehrfach mit gleicher itag (`xtags` drc = komprimiert, vb = Sprachverstärkung) → nur die
+  normale Spur behalten (in `parsePlayer`).
+- **Offenes Hauptproblem: Abbruch bei 1:02 auf dem Gerät** (0.0.4–0.0.6, alle Videos; 0.0.5.5 zeitweise ab 0:15).
+  In 0.0.6 mit Proxy: Bild bleibt stehen, Ton auch weg. Von Windows aus laden **alle** Segmente (VR und iOS, auch mit
+  AppleCoreMedia-UA, auch sequenziell wie AVPlayer) → auf dem PC nicht reproduzierbar.
+  Wahrscheinlichste Ursache: Auf dem Gerät lehnt YouTube Android-VR ab → Fallback iOS-Client → iOS-Streams ohne
+  GVS-PO-Token werden nach ~1 Minute mit 403 abgewiesen (in yt-dlp so dokumentiert); auch frische URLs helfen nicht.
+  Nächste Schritte: (1) Stream-Infos vom Nutzer holen (welche Quelle, welcher VR-Grund, welche HTTP-Codes);
+  (2) Stream-Test auf macOS auswerten (s. u.); (3) falls VR auf dem Gerät abgelehnt wird: Client ohne PO-Token mit
+  Signatur-Entschlüsselung (TVHTML5 + player-JS in JavaScriptCore) oder PO-Token (BotGuard) – beides aufwendig.
+- **Wiederaufnahme** (`PlayerManager.recover`): nie, wenn der Nutzer pausiert hat (`rate == 0` und Item nicht fehlgeschlagen);
+  Stall → erst nach 20 s; 403 im Fehlerlog → nur bei 3× in 15 s, höchstens alle 30 s, 5× je Video (vorher: Neulade-
+  Kreislauf alle ~5 s, weil AVPlayer auch harmlose 403 meldet und jedes Neuladen `play()` aufrief). Max. 40 Versuche,
+  dann „Die Wiedergabe bricht immer wieder ab“.
+- **Lokaler Proxy** (`Proxy.swift`, ab 0.0.6): eigene DASH-HLS-Segmente als `http://127.0.0.1:<port>/s/<key>/<start>-<end>`
+  (ohne BYTERANGE), `key = videoId-client-itag`. Bei Fehler: bis 3 Versuche, dazwischen `InnerTube.streamURLs` (frische
+  URLs, mehrere Stücke teilen sich eine Anfrage, höchstens alle 4 s). Meldungen landen im Fehlerlog („Stück bei Byte …“).
+  Vorladen (`preload`): Segment-Cache im Speicher, max. 60 MB; Shorts laden die ersten 10 s (Start-Variante + Ton) der
+  nächsten 4 vor; `HLSMaster.startLabel` = Start-Variante (Shorts ≤ 720p), weil AVPlayer mit der ersten Variante beginnt.
+- **Stream-Test** (`tools/streamtest/main.swift`, Workflow `streamtest.yml`, macOS-Runner): kompiliert `HLS.swift` +
+  `Proxy.swift` mit Stub-`InnerTube`, spielt ein echtes Video im AVPlayer (150 s, Seek um +90 s in der Mitte) und
+  protokolliert alle 2 s Position, Status, Bilder (`AVPlayerItemVideoOutput`), Puffer, Fehler. Läuft bei Push auf diese
+  Dateien oder per `gh workflow run streamtest.yml -f video=<id>`; Auswertung: `gh run view <id> --log | grep ERGEBNIS`.
 - **HLS** (`HLS.swift`): YouTube-Master enthält avc1 **und** VP9. iOS 12 kann kein VP9 → `HLSMaster` filtert auf avc1.
   Feste Qualität = Master nur mit dieser Stufe (`playlist(label:)`), ausgeliefert über `HLSLoader`
   (AVAssetResourceLoader, Schema `youto12hls`, Host `dash` für eigene Media-Playlists).
@@ -119,5 +147,8 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   neu laden; Shorts: Ersatzkette Android-Client HLS → MP4 360p, Fehlerliste statt endlosem Laden; Anmeldung mit echter
   iOS-Kennung + Knopf „Ansicht“ (PC-Firefox / Mac-Safari). Echtes YouTube-Logo abgelehnt (Marke).
 - **0.0.5.6**: Shorts: normale Tonspur statt drc/vb-Variante (`xtags`), 20 s Zeitlimit je Quelle.
-- **0.0.6**: Shorts: nächste 4 vorladen; lokaler Proxy für Segmente (Abbruch bei 0:15/1:02, Vorspulen);
-  Neulade-Kreislauf alle 5 s behoben (Neuladen nur ohne Nutzer-Pause, 403 erst bei 3× in 15 s).
+- **0.0.6**: Shorts: Daten der nächsten 4 vorladen; lokaler Proxy für Segmente (gegen Abbruch bei 0:15/1:02, Vorspulen);
+  Neulade-Kreislauf alle 5 s entschärft (Neuladen nur ohne Nutzer-Pause, 403 erst bei 3× in 15 s).
+- **0.0.7**: Shorts: erste 10 s der nächsten 4 Shorts im Speicher (Proxy-Cache), Shorts starten mit ≤ 720p; Stall →
+  erst nach 20 s neu laden (Nutzer meldete weiterhin Neuladen alle paar Sekunden). Stream-Test-Workflow neu.
+  **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
