@@ -109,6 +109,8 @@ final class PlayerManager: NSObject {
     private(set) var errorLog: [String] = []
     var onReloaded: (() -> Void)?
     private var recovering = false
+    /// HTTP 403 seen: reload even if the audio keeps playing (video image is already black then)
+    private var forceRecovery = false
     private var recoveries = 0
     private var recoveryWork: DispatchWorkItem?
     private var statusObservation: NSKeyValueObservation?
@@ -234,9 +236,14 @@ final class PlayerManager: NSObject {
         guard let item = n.object as? AVPlayerItem, let ev = item.errorLog()?.events.last else { return }
         let host = URL(string: ev.uri ?? "")?.host ?? ""
         let line = "HTTP \(ev.errorStatusCode) \(ev.errorComment ?? "") \(host)"
+        let forbidden = ev.errorStatusCode == 403 || ev.errorStatusCode == -12660
         DispatchQueue.main.async {
             self.errorLog.append(line)
             if self.errorLog.count > 30 { self.errorLog.removeFirst(self.errorLog.count - 30) }
+            if forbidden, item == self.player.currentItem {
+                self.forceRecovery = true
+                self.scheduleRecovery(after: 1)
+            }
         }
     }
 
@@ -251,7 +258,8 @@ final class PlayerManager: NSObject {
     /// Fetches fresh stream URLs and continues at the same position.
     private func recover() {
         guard let d = current, !recovering else { return }
-        if player.timeControlStatus == .playing { return }
+        if player.timeControlStatus == .playing && !forceRecovery { return }
+        forceRecovery = false
         guard recoveries < 40 else {
             onFailure?("Die Wiedergabe bricht immer wieder ab.\n" + (errorLog.last ?? ""))
             return

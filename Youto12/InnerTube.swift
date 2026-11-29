@@ -682,14 +682,64 @@ final class InnerTube {
         }
     }
 
-    /// Streams + Basisdaten. iOS-Client liefert HLS (alle Qualitäten), ANDROID_VR als Fallback (MP4 360p).
+    /// Streams + Basisdaten.
+    /// Reihenfolge (automatisch): Android-VR (DASH → eigenes HLS, braucht **kein** PO-Token) → iOS-Client
+    /// (YouTube-HLS, dann eigenes HLS aus DASH). Die iOS-Streams brauchen eigentlich ein PO-Token; ohne bricht
+    /// YouTube je nach Gerät/IP nach ~1 Minute ab (Bild schwarz, Ton läuft kurz weiter = Fehler bei 1:02).
+    /// Android-VR lehnt Shorts und manche Videos ab („kein Bot“) – dann bleibt nur der iOS-Client.
     func player(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
         let source = Settings.streamSource
-        if source == .mp4 {
-            fallback(id, body, details: nil, reason: nil, done: done)
+        let finish: (Result<VideoDetails, Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
+        if source == .hls || source == .dash {
+            iosPlayer(id, body, source: source, vr: nil, vrReason: nil, done: finish)
             return
         }
+        post("player", androidVR, body) { r in
+            var vr: VideoDetails?
+            var reason: String?
+            switch r {
+            case .success(let j):
+                reason = InnerTube.unplayableReason(j)
+                if reason == nil { vr = InnerTube.parsePlayer(j, id: id) }
+            case .failure(let e):
+                reason = e.localizedDescription
+            }
+            if var d = vr {
+                if source == .mp4 {
+                    d.dash = []
+                    d.hlsURL = nil
+                    if d.muxedURL != nil {
+                        d.sourceName = "MP4 360p (Android-VR-Client)"
+                        finish(.success(d))
+                        return
+                    }
+                } else if !d.dash.isEmpty {
+                    DashHLS.build(d.dash, session: self.session) { master in
+                        if let m = master {
+                            d.master = m
+                            d.sourceName = "Eigenes HLS (Android-VR-Client, ohne PO-Token)"
+                            finish(.success(d))
+                        } else if source == .vr {
+                            finish(.failure(APIError.message("Android-VR: Spuren konnten nicht gelesen werden.")))
+                        } else {
+                            self.iosPlayer(id, body, source: .auto, vr: d, vrReason: nil, done: finish)
+                        }
+                    }
+                    return
+                }
+            }
+            if source == .vr || source == .mp4 {
+                finish(.failure(APIError.message("Android-VR: " + (reason ?? "keine Streams."))))
+                return
+            }
+            self.iosPlayer(id, body, source: .auto, vr: vr, vrReason: reason, done: finish)
+        }
+    }
+
+    /// iOS-Client: YouTube-HLS, sonst eigenes HLS aus den DASH-Spuren.
+    private func iosPlayer(_ id: String, _ body: JSONDict, source: StreamSource, vr: VideoDetails?, vrReason: String?,
+                           done: @escaping (Result<VideoDetails, Error>) -> Void) {
         post("player", ios, body) { r in
             var details: VideoDetails?
             var reason: String?
@@ -702,40 +752,32 @@ final class InnerTube {
             case .failure(let e):
                 reason = e.localizedDescription
             }
-            if reason == nil, let d = details, d.hlsURL != nil || !d.dash.isEmpty {
-                self.prepareStreams(d) { prepared in
-                    if prepared.master != nil {
-                        DispatchQueue.main.async { done(.success(prepared)) }
-                    } else {
-                        self.fallback(id, body, details: prepared, reason: nil, done: done)
-                    }
+            let lastResort: (VideoDetails?) -> Void = { d in
+                if let v = vr, v.muxedURL != nil {
+                    var v2 = v
+                    v2.sourceName = "MP4 360p (Android-VR-Client)"
+                    done(.success(v2))
+                } else if let d = d, d.audioURL != nil || d.muxedURL != nil {
+                    done(.success(d))
+                } else {
+                    done(.failure(APIError.message(reason ?? vrReason ?? "Dieses Video kann nicht abgespielt werden.")))
                 }
+            }
+            guard reason == nil, let d = details, d.hlsURL != nil || !d.dash.isEmpty else {
+                lastResort(details)
                 return
             }
-            self.fallback(id, body, details: details, reason: reason, done: done)
-        }
-    }
-
-    /// ANDROID_VR as a last resort (MP4 360p). Often requires a bot check.
-    private func fallback(_ id: String, _ body: JSONDict, details: VideoDetails?, reason: String?,
-                          done: @escaping (Result<VideoDetails, Error>) -> Void) {
-        post("player", androidVR, body) { r2 in
-            if case .success(let j2) = r2, InnerTube.unplayableReason(j2) == nil,
-               var d2 = InnerTube.parsePlayer(j2, id: id) {
-                d2.sourceName = "MP4 (Android-VR-Client)"
-                if let d = details {
-                    if !d.description.isEmpty { d2.description = d.description }
-                    if d2.audioURL == nil { d2.audioURL = d.audioURL }
+            self.prepareStreams(d) { prepared in
+                if prepared.master != nil {
+                    var p = prepared
+                    if p.hlsURL == nil || p.sourceName.hasPrefix("Eigenes") {
+                        p.sourceName = "Eigenes HLS (iOS-Client, braucht evtl. PO-Token)"
+                    }
+                    if let why = vrReason { p.sourceName += " – Android-VR: \(why)" }
+                    done(.success(p))
+                } else {
+                    lastResort(prepared)
                 }
-                self.prepareStreams(d2) { prepared in
-                    DispatchQueue.main.async { done(.success(prepared)) }
-                }
-            } else if let d = details, d.audioURL != nil || d.muxedURL != nil {
-                DispatchQueue.main.async { done(.success(d)) }
-            } else {
-                var msg = reason ?? "Dieses Video kann nicht abgespielt werden."
-                if case .success(let j2) = r2, reason == nil, let r = InnerTube.unplayableReason(j2) { msg = r }
-                DispatchQueue.main.async { done(.failure(APIError.message(msg))) }
             }
         }
     }

@@ -145,13 +145,15 @@ final class LoginViewController: UIViewController, WKNavigationDelegate {
         title = "Mit Google anmelden"
         view.backgroundColor = .white
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Fertig", style: .done, target: self, action: #selector(checkNow))
+        navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(title: "Fertig", style: .done, target: self, action: #selector(checkNow)),
+            UIBarButtonItem(title: "Ansicht", style: .plain, target: self, action: #selector(switchAgent))
+        ]
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = WKWebsiteDataStore.default()
         web = WKWebView(frame: .zero, configuration: cfg)
-        // Google lehnt eingebettete Browser oft ab; deshalb als normales Safari auftreten
-        web.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1"
+        web.customUserAgent = LoginViewController.agents[agentIndex].1
         web.navigationDelegate = self
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
@@ -161,8 +163,40 @@ final class LoginViewController: UIViewController, WKNavigationDelegate {
             web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
-        let url = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&hl=de&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3D%252F")!
-        web.load(URLRequest(url: url))
+        web.load(URLRequest(url: LoginViewController.start))
+    }
+
+    private static let start = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&hl=de&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3D%252F")!
+
+    /// Browser identities for the sign-in page. Pretending to be a new Safari on the old iOS 12 WebKit made
+    /// Google's page reset itself (the e-mail vanished after "Next"), so the real iOS version comes first.
+    private static let agents: [(String, String)] = {
+        let ver = UIDevice.current.systemVersion
+        let major = ver.components(separatedBy: ".").first ?? "12"
+        let safari = major == "12" ? "12.1.2" : "\(major).0"
+        let os = ver.replacingOccurrences(of: ".", with: "_")
+        return [
+            ("iPhone-Safari", "Mozilla/5.0 (iPhone; CPU iPhone OS \(os) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(safari) Mobile/15E148 Safari/604.1"),
+            ("PC (Firefox)", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"),
+            ("Mac-Safari", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Safari/605.1.15")
+        ]
+    }()
+
+    private static var savedAgent: Int {
+        get { return min(max(0, UserDefaults.standard.integer(forKey: "loginAgent")), agents.count - 1) }
+        set { UserDefaults.standard.set(newValue, forKey: "loginAgent") }
+    }
+
+    private var agentIndex = LoginViewController.savedAgent
+
+    /// If the sign-in page does not continue, try the next browser identity.
+    @objc private func switchAgent() {
+        agentIndex = (agentIndex + 1) % LoginViewController.agents.count
+        LoginViewController.savedAgent = agentIndex
+        web.customUserAgent = LoginViewController.agents[agentIndex].1
+        web.load(URLRequest(url: LoginViewController.start))
+        showAlert("Ansicht: \(LoginViewController.agents[agentIndex].0)",
+                  "Die Anmeldeseite wird neu geladen. Klappt es nicht, tippe noch einmal auf „Ansicht“ oder nutze in den Einstellungen „Cookies einfügen“.")
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

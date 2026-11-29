@@ -19,11 +19,12 @@ enum Quality: String, CaseIterable {
 }
 
 enum StreamSource: String, CaseIterable {
-    case auto, hls, dash, mp4
+    case auto, vr, hls, dash, mp4
 
     var title: String {
         switch self {
         case .auto: return "Automatisch"
+        case .vr: return "Android-VR (ohne PO-Token)"
         case .hls: return "YouTube-HLS"
         case .dash: return "Eigenes HLS (DASH)"
         case .mp4: return "MP4 360p (Notlösung)"
@@ -41,8 +42,8 @@ enum Settings {
     }
 
     static var streamSource: StreamSource {
-        get { return StreamSource(rawValue: d.string(forKey: "streamSource") ?? "") ?? .auto }
-        set { d.set(newValue.rawValue, forKey: "streamSource") }
+        get { return StreamSource(rawValue: d.string(forKey: "streamSource2") ?? "") ?? .auto }
+        set { d.set(newValue.rawValue, forKey: "streamSource2") }
     }
 
     static let regions: [(String, String)] = [
