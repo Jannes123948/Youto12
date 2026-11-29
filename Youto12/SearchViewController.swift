@@ -44,9 +44,23 @@ final class SearchViewController: UIViewController, UITableViewDataSource, UITab
         table.dataSource = self
         table.delegate = self
         table.register(VideoCell.self, forCellReuseIdentifier: VideoCell.reuse)
+        table.register(FeedCell.self, forCellReuseIdentifier: FeedCell.reuse)
+        table.separatorStyle = .none
         table.register(ChannelCell.self, forCellReuseIdentifier: ChannelCell.reuse)
         table.register(UITableViewCell.self, forCellReuseIdentifier: "Recent")
         updateMessage()
+    }
+
+    private var focusedOnce = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Beim Öffnen direkt ins Suchfeld
+        if !focusedOnce && query.isEmpty {
+            focusedOnce = true
+            searchController.isActive = true
+            DispatchQueue.main.async { self.searchController.searchBar.becomeFirstResponder() }
+        }
     }
 
     @objc private func segmentChanged() {
@@ -141,7 +155,7 @@ final class SearchViewController: UIViewController, UITableViewDataSource, UITab
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
         if showingRecent { return 48 }
-        return channelMode ? ChannelCell.height : VideoCell.height
+        return channelMode ? ChannelCell.height : FeedCell.height(for: tableView.bounds.width)
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -162,8 +176,14 @@ final class SearchViewController: UIViewController, UITableViewDataSource, UITab
             cell.configure(name: c.author, thumbnail: c.thumbnail, subtitle: sub.joined(separator: " · "))
             return cell
         }
-        let cell = tableView.dequeueReusableCell(withIdentifier: VideoCell.reuse, for: indexPath) as! VideoCell
-        cell.configure(videos[indexPath.row])
+        let v = videos[indexPath.row]
+        let cell = tableView.dequeueReusableCell(withIdentifier: FeedCell.reuse, for: indexPath) as! FeedCell
+        cell.configure(v)
+        cell.onMore = { [weak self] in self?.showVideoMenu(v) }
+        cell.onChannel = { [weak self] in
+            guard let id = v.authorId else { return }
+            self?.openChannel(id: id, name: v.author ?? "")
+        }
         return cell
     }
 

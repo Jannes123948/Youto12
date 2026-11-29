@@ -161,6 +161,9 @@ enum Parser {
         v.viewText = J.text(d["shortViewCountText"]) ?? J.text(d["viewCountText"])
         v.publishedText = J.text(d["publishedTimeText"])
         if v.lengthSeconds == nil && isLive(d["badges"] ?? d["thumbnailOverlays"]) { v.liveNow = true }
+        var urls: [Any] = []
+        J.all(d["channelThumbnailSupportedRenderers"] ?? d["channelThumbnail"], "url", &urls)
+        v.authorThumb = urls.first as? String
         return v
     }
 
@@ -191,6 +194,11 @@ enum Parser {
             }
         }
         v.authorId = J.channelId(in: d["metadata"])
+        var avatars: [Any] = []
+        J.all(d["metadata"], "avatarViewModel", &avatars)
+        var avatarURLs: [Any] = []
+        J.all(avatars.first, "url", &avatarURLs)
+        v.authorThumb = avatarURLs.first as? String
         var badges: [Any] = []
         J.all(J.path(d, "contentImage"), "thumbnailBadgeViewModel", &badges)
         for b in badges {
@@ -530,6 +538,64 @@ final class InnerTube {
         page(nil, 0)
     }
 
+    // MARK: Kommentare, Untertitel, Likes
+
+    func comments(_ token: String, done: @escaping (Result<([Comment], String?), Error>) -> Void) {
+        post("next", web, ["continuation": token]) { r in
+            let out = r.map { j -> ([Comment], String?) in
+                var payloads: [Any] = []
+                J.all(j, "commentEntityPayload", &payloads)
+                let list = payloads.compactMap { p -> Comment? in
+                    guard let text = J.text(J.path(p, "properties", "content")) else { return nil }
+                    return Comment(author: (J.path(p, "author", "displayName") as? String) ?? "",
+                                   avatar: J.path(p, "author", "avatarThumbnailUrl") as? String,
+                                   text: text,
+                                   published: J.path(p, "properties", "publishedTime") as? String,
+                                   likes: J.path(p, "toolbar", "likeCountNotliked") as? String,
+                                   replies: J.path(p, "toolbar", "replyCount") as? String)
+                }
+                var conts: [Any] = []
+                J.all(j["onResponseReceivedEndpoints"], "continuationItemRenderer", &conts)
+                let next = conts.last.flatMap { J.first($0, "token") as? String }
+                return (list, list.isEmpty ? nil : next)
+            }
+            DispatchQueue.main.async { done(out) }
+        }
+    }
+
+    func captions(_ track: CaptionTrack, done: @escaping ([Cue]) -> Void) {
+        guard let url = URL(string: track.url + "&fmt=json3") else {
+            done([])
+            return
+        }
+        session.dataTask(with: url) { data, _, _ in
+            var cues: [Cue] = []
+            if let data = data,
+               let obj = (try? JSONSerialization.jsonObject(with: data, options: [])) as? JSONDict,
+               let events = obj["events"] as? [JSONDict] {
+                for e in events {
+                    guard let segs = e["segs"] as? [JSONDict], let start = e["tStartMs"] as? Double else { continue }
+                    let text = segs.compactMap { $0["utf8"] as? String }.joined()
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if text.isEmpty { continue }
+                    let dur = (e["dDurationMs"] as? Double) ?? 3000
+                    cues.append(Cue(start: start / 1000, end: (start + dur) / 1000, text: text))
+                }
+            }
+            let sorted = cues.sorted { $0.start < $1.start }
+            DispatchQueue.main.async { done(sorted) }
+        }.resume()
+    }
+
+    /// Like or remove a like (logged in only).
+    func like(_ videoId: String, remove: Bool, done: @escaping (Bool) -> Void) {
+        post(remove ? "like/removelike" : "like/like", web, ["target": ["videoId": videoId]]) { r in
+            var ok = false
+            if case .success = r { ok = true }
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
     // MARK: Startseite
 
     /// Popular videos of the week for a search term (YouTube no longer has a trends page).
@@ -584,6 +650,8 @@ final class InnerTube {
         var ownerThumb: String?
         var subText: String?
         var dateText: String?
+        var likeText: String?
+        var commentsToken: String?
     }
 
     func next(_ id: String, done: @escaping (Result<NextInfo, Error>) -> Void) {
@@ -597,6 +665,17 @@ final class InnerTube {
                 n.subText = J.text(J.path(owner, "subscriberCountText"))
                 let secondary = J.first(j, "secondaryResults") ?? j
                 n.related = Parser.items(secondary).videos.filter { $0.videoId != id }
+                var likes: [Any] = []
+                J.all(j, "likeButtonViewModel", &likes)
+                n.likeText = J.first(likes.first, "title") as? String
+                var sections: [Any] = []
+                J.all(j, "itemSectionRenderer", &sections)
+                for sec in sections {
+                    if ((sec as? JSONDict)?["sectionIdentifier"] as? String) == "comment-item-section",
+                       let t = J.first(sec, "token") as? String {
+                        n.commentsToken = t
+                    }
+                }
                 return n
             }
             DispatchQueue.main.async { done(out) }
@@ -606,6 +685,11 @@ final class InnerTube {
     /// Streams + Basisdaten. iOS-Client liefert HLS (alle Qualitäten), ANDROID_VR als Fallback (MP4 360p).
     func player(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
+        let source = Settings.streamSource
+        if source == .mp4 {
+            fallback(id, body, details: nil, reason: nil, done: done)
+            return
+        }
         post("player", ios, body) { r in
             var details: VideoDetails?
             var reason: String?
@@ -613,6 +697,8 @@ final class InnerTube {
             case .success(let j):
                 reason = InnerTube.unplayableReason(j)
                 details = InnerTube.parsePlayer(j, id: id)
+                if source == .dash { details?.hlsURL = nil }
+                if source == .hls { details?.dash = [] }
             case .failure(let e):
                 reason = e.localizedDescription
             }
@@ -636,6 +722,7 @@ final class InnerTube {
         post("player", androidVR, body) { r2 in
             if case .success(let j2) = r2, InnerTube.unplayableReason(j2) == nil,
                var d2 = InnerTube.parsePlayer(j2, id: id) {
+                d2.sourceName = "MP4 (Android-VR-Client)"
                 if let d = details {
                     if !d.description.isEmpty { d2.description = d.description }
                     if d2.audioURL == nil { d2.audioURL = d.audioURL }
@@ -663,6 +750,7 @@ final class InnerTube {
             DashHLS.build(d.dash, session: self.session) { master in
                 var out = d
                 out.master = master
+                if master != nil { out.sourceName = "Eigenes HLS aus DASH-Spuren" }
                 done(out)
             }
         }
@@ -675,7 +763,12 @@ final class InnerTube {
             if let data = data, let text = String(data: data, encoding: .utf8) {
                 out.master = HLSMaster(text: text)
             }
-            if out.master == nil { fromDash(out) } else { done(out) }
+            if out.master == nil {
+                fromDash(out)
+            } else {
+                out.sourceName = "YouTube-HLS (iOS-Client)"
+                done(out)
+            }
         }.resume()
     }
 
@@ -707,6 +800,13 @@ final class InnerTube {
             .sorted { (($0["bitrate"] as? Int) ?? 0) > (($1["bitrate"] as? Int) ?? 0) }
         if let s = audio.first?["url"] as? String { d.audioURL = URL(string: s) }
         d.dash = adaptive.compactMap { dashFormat($0) }
+        let tracks = (J.path(j, "captions", "playerCaptionsTracklistRenderer", "captionTracks") as? [JSONDict]) ?? []
+        d.captions = tracks.compactMap { t -> CaptionTrack? in
+            guard let url = t["baseUrl"] as? String else { return nil }
+            return CaptionTrack(name: J.text(t["name"]) ?? ((t["languageCode"] as? String) ?? "?"),
+                                languageCode: (t["languageCode"] as? String) ?? "",
+                                url: url, isAuto: (t["kind"] as? String) == "asr")
+        }
         // Bei mehreren Tonspuren (Synchronisationen) nur die Standardspur behalten
         let defaults = Set(adaptive.compactMap { f -> Int? in
             guard (J.path(f, "audioTrack", "audioIsDefault") as? Bool) == true else { return nil }
@@ -768,6 +868,8 @@ final class InnerTube {
                     d.authorThumb = n.ownerThumb
                     d.subText = n.subText
                     d.dateText = n.dateText
+                    d.likeText = n.likeText
+                    d.commentsToken = n.commentsToken
                 }
                 done(.success(d))
             case .some(.failure(let e)):

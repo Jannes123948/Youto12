@@ -23,13 +23,20 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
+/// Tabs + Video-Player, der sich zum Mini-Player über der Tab-Leiste verkleinern lässt.
 final class MainTabBarController: UITabBarController {
+    static weak var shared: MainTabBarController?
+
+    private(set) var player: PlayerViewController?
+    private var playerMini = false
+    private let miniHeight: CGFloat = 60
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        MainTabBarController.shared = self
         viewControllers = [
             nav(HomeViewController(), "Start", Icons.home),
             nav(ShortsViewController(), "Shorts", Icons.shorts),
-            nav(SearchViewController(), "Suche", Icons.search),
             nav(SubscriptionsViewController(), "Abos", Icons.subscriptions),
             nav(LibraryViewController(), "Mediathek", Icons.library)
         ]
@@ -42,5 +49,92 @@ final class MainTabBarController: UITabBarController {
         n.navigationBar.tintColor = .white
         n.tabBarItem = UITabBarItem(title: title, image: icon, selectedImage: nil)
         return n
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
+
+    // MARK: Player
+
+    private var expandedFrame: CGRect { return view.bounds }
+
+    private var miniFrame: CGRect {
+        return CGRect(x: 0, y: tabBar.frame.minY - miniHeight, width: view.bounds.width, height: miniHeight)
+    }
+
+    func play(_ v: Video) {
+        if let p = player {
+            p.load(v)
+            setMini(false, animated: true)
+            return
+        }
+        let p = PlayerViewController(video: v)
+        p.host = self
+        addChild(p)
+        view.addSubview(p.view)
+        p.didMove(toParent: self)
+        player = p
+        playerMini = false
+        p.setMini(false)
+        p.view.frame = expandedFrame.offsetBy(dx: 0, dy: view.bounds.height)
+        p.view.layoutIfNeeded()
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseOut], animations: {
+            p.view.frame = self.expandedFrame
+        }, completion: nil)
+        updateInsets()
+    }
+
+    func setMini(_ mini: Bool, animated: Bool) {
+        guard let p = player else { return }
+        playerMini = mini
+        p.setMini(mini)
+        let target = mini ? miniFrame : expandedFrame
+        let change = {
+            p.view.transform = .identity
+            p.view.frame = target
+            p.view.layoutIfNeeded()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.92, initialSpringVelocity: 0.3,
+                           options: [.allowUserInteraction], animations: change, completion: nil)
+        } else {
+            change()
+        }
+        updateInsets()
+    }
+
+    func closePlayer() {
+        guard let p = player else { return }
+        PlayerManager.shared.stop()
+        player = nil
+        UIView.animate(withDuration: 0.2, animations: {
+            p.view.alpha = 0
+            p.view.frame = p.view.frame.offsetBy(dx: 0, dy: 40)
+        }, completion: { _ in
+            p.willMove(toParent: nil)
+            p.view.removeFromSuperview()
+            p.removeFromParent()
+        })
+        updateInsets()
+    }
+
+    /// Verkleinert den Player und öffnet eine Seite im aktuellen Tab (z. B. Kanal).
+    func minimizeAndPush(_ vc: UIViewController) {
+        setMini(true, animated: true)
+        (selectedViewController as? UINavigationController)?.pushViewController(vc, animated: true)
+    }
+
+    private func updateInsets() {
+        let inset: CGFloat = (player != nil && playerMini) ? miniHeight : 0
+        for vc in viewControllers ?? [] {
+            vc.additionalSafeAreaInsets.bottom = inset
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let p = player, p.view.transform.isIdentity, p.view.alpha == 1 {
+            p.view.frame = playerMini ? miniFrame : expandedFrame
+            view.bringSubviewToFront(p.view)
+        }
     }
 }

@@ -43,6 +43,14 @@ enum Streams {
 
     static func preferred(_ opts: [StreamOption]) -> StreamOption? {
         let videos = opts.filter { !$0.audioOnly }
+        // Quality last chosen in a video takes precedence
+        if let label = Settings.lastQualityLabel {
+            if let exact = opts.first(where: { $0.label == label }) { return exact }
+            if label == "Nur Audio" { return opts.first(where: { $0.audioOnly }) ?? videos.first }
+            if label.hasPrefix("Auto") { return videos.first ?? opts.first }
+            let h = Int(String(label.prefix(while: { $0 >= "0" && $0 <= "9" }))) ?? 0
+            if h > 0, let near = videos.first(where: { $0.height <= h }) { return near }
+        }
         switch Settings.quality {
         case .best:
             return videos.first ?? opts.first
@@ -91,8 +99,18 @@ final class PlayerManager: NSObject {
     private(set) var options: [StreamOption] = []
     private(set) var currentOption: StreamOption?
     var onFailure: ((String) -> Void)?
+    /// Playback speed (1 = normal)
+    var speed: Float = 1 {
+        didSet { if player.rate > 0 { player.rate = speed } }
+    }
 
     private var timeObserver: Any?
+    /// Error log of the current stream (for "Stream info")
+    private(set) var errorLog: [String] = []
+    var onReloaded: (() -> Void)?
+    private var recovering = false
+    private var recoveries = 0
+    private var recoveryWork: DispatchWorkItem?
     private var statusObservation: NSKeyValueObservation?
     private var rateObservation: NSKeyValueObservation?
     private var artwork: MPMediaItemArtwork?
@@ -113,14 +131,30 @@ final class PlayerManager: NSObject {
             self?.saveProgress()
             self?.updateNowPlaying()
         }
-        rateObservation = player.observe(\.rate, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async { self?.updateNowPlaying() }
+        rateObservation = player.observe(\.rate, options: [.new]) { [weak self] player, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // play() (also from the player controls) sets the rate to 1, so keep the chosen speed
+                if player.rate == 1 && self.speed != 1 { player.rate = self.speed }
+                // Do not auto-lock the screen while a video is playing
+                UIApplication.shared.isIdleTimerDisabled = player.rate > 0 && self.current != nil
+                self.updateNowPlaying()
+            }
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(itemDidEnd(_:)),
-                                               name: .AVPlayerItemDidPlayToEndTime, object: nil)
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(itemDidEnd(_:)), name: .AVPlayerItemDidPlayToEndTime, object: nil)
+        nc.addObserver(self, selector: #selector(itemStalled(_:)), name: .AVPlayerItemPlaybackStalled, object: nil)
+        nc.addObserver(self, selector: #selector(itemFailedToEnd(_:)), name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
+        nc.addObserver(self, selector: #selector(itemErrorLog(_:)), name: .AVPlayerItemNewErrorLogEntry, object: nil)
     }
 
-    func play(_ d: VideoDetails, options: [StreamOption], option: StreamOption, startAt: Double) {
+    func play(_ d: VideoDetails, options: [StreamOption], option: StreamOption, startAt: Double,
+              isRecovery: Bool = false) {
+        if !isRecovery {
+            recoveries = 0
+            errorLog = []
+        }
+        recoveryWork?.cancel()
         saveProgress()
         current = d
         self.options = options
@@ -132,13 +166,17 @@ final class PlayerManager: NSObject {
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
             let msg = item.error?.localizedDescription ?? "Unbekannter Fehler"
-            DispatchQueue.main.async { self?.onFailure?(msg) }
+            DispatchQueue.main.async {
+                self?.errorLog.append("Fehler: " + msg)
+                self?.scheduleRecovery(after: 0.5)
+            }
         }
         player.replaceCurrentItem(with: item)
         if startAt > 1 {
             player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
         }
         player.play()
+        if speed != 1 { player.rate = speed }
         loadArtwork(for: d.video)
         updateNowPlaying()
     }
@@ -153,6 +191,8 @@ final class PlayerManager: NSObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         statusObservation = nil
+        recoveryWork?.cancel()
+        UIApplication.shared.isIdleTimerDisabled = false
         loader = nil
         current = nil
         currentOption = nil
@@ -172,6 +212,76 @@ final class PlayerManager: NSObject {
         let t = max(0, position + delta)
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600))
         updateNowPlaying()
+    }
+
+    // MARK: Automatic recovery when the stream gets stuck
+
+    @objc private func itemStalled(_ n: Notification) {
+        guard let item = n.object as? AVPlayerItem, item == player.currentItem else { return }
+        DispatchQueue.main.async { self.scheduleRecovery(after: 4) }
+    }
+
+    @objc private func itemFailedToEnd(_ n: Notification) {
+        guard let item = n.object as? AVPlayerItem, item == player.currentItem else { return }
+        let err = (n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription ?? "?"
+        DispatchQueue.main.async {
+            self.errorLog.append("Abbruch: " + err)
+            self.scheduleRecovery(after: 0.5)
+        }
+    }
+
+    @objc private func itemErrorLog(_ n: Notification) {
+        guard let item = n.object as? AVPlayerItem, let ev = item.errorLog()?.events.last else { return }
+        let host = URL(string: ev.uri ?? "")?.host ?? ""
+        let line = "HTTP \(ev.errorStatusCode) \(ev.errorComment ?? "") \(host)"
+        DispatchQueue.main.async {
+            self.errorLog.append(line)
+            if self.errorLog.count > 30 { self.errorLog.removeFirst(self.errorLog.count - 30) }
+        }
+    }
+
+    private func scheduleRecovery(after delay: Double) {
+        guard current != nil else { return }
+        recoveryWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.recover() }
+        recoveryWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+    }
+
+    /// Fetches fresh stream URLs and continues at the same position.
+    private func recover() {
+        guard let d = current, !recovering else { return }
+        if player.timeControlStatus == .playing { return }
+        guard recoveries < 40 else {
+            onFailure?("Die Wiedergabe bricht immer wieder ab.\n" + (errorLog.last ?? ""))
+            return
+        }
+        recoveries += 1
+        recovering = true
+        let t = position
+        let label = currentOption?.label
+        let id = d.video.videoId
+        errorLog.append("Neu laden bei \(Fmt.duration(Int(t))) (Versuch \(recoveries))")
+        InnerTube.shared.player(id) { [weak self] r in
+            guard let self = self else { return }
+            self.recovering = false
+            guard self.currentVideoId == id else { return }
+            guard case .success(let fresh) = r else {
+                self.scheduleRecovery(after: 5)
+                return
+            }
+            var merged = d
+            merged.hlsURL = fresh.hlsURL
+            merged.master = fresh.master
+            merged.muxedURL = fresh.muxedURL
+            merged.audioURL = fresh.audioURL
+            merged.dash = fresh.dash
+            merged.sourceName = fresh.sourceName
+            let opts = Streams.options(for: merged)
+            guard let o = opts.first(where: { $0.label == label }) ?? Streams.preferred(opts) else { return }
+            self.play(merged, options: opts, option: o, startAt: t, isRecovery: true)
+            self.onReloaded?()
+        }
     }
 
     @objc private func itemDidEnd(_ n: Notification) {

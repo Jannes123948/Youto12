@@ -3,7 +3,7 @@ import UIKit
 final class SettingsViewController: UITableViewController {
     private enum Row {
         case login, pasteCookies, account, importSubs, logout
-        case quality, background
+        case quality, background, streamSource
         case region, saveHistory, clearSearches, clearHistory
         case version
     }
@@ -18,8 +18,8 @@ final class SettingsViewController: UITableViewController {
     }
 
     private let baseSections: [(title: String, rows: [Row], footer: String?)] = [
-        ("Wiedergabe", [.quality, .background],
-         "Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst. Bild-in-Bild gibt es unter iOS 12 nur auf dem iPad."),
+        ("Wiedergabe", [.quality, .background, .streamSource],
+         "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst. Stream-Quelle: Bleiben Videos hängen, probiere eine andere Quelle."),
         ("Inhalte", [.region, .saveHistory, .clearSearches, .clearHistory],
          "Ohne Anmeldung basiert „Für dich“ auf der Startseite auf deinem Verlauf."),
         ("Info", [.version],
@@ -95,7 +95,11 @@ final class SettingsViewController: UITableViewController {
             cell.textLabel?.textColor = Theme.accent
         case .quality:
             cell.textLabel?.text = "Standard-Qualität"
-            cell.detailTextLabel?.text = Settings.quality.title
+            cell.detailTextLabel?.text = Settings.lastQualityLabel ?? Settings.quality.title
+            cell.accessoryType = .disclosureIndicator
+        case .streamSource:
+            cell.textLabel?.text = "Stream-Quelle"
+            cell.detailTextLabel?.text = Settings.streamSource.title
             cell.accessoryType = .disclosureIndicator
         case .background:
             cell.textLabel?.text = "Hintergrund-Wiedergabe"
@@ -151,6 +155,7 @@ final class SettingsViewController: UITableViewController {
         case .importSubs: importSubscriptions()
         case .logout: confirm("Abmelden?", button: "Abmelden") { Account.logout() }
         case .quality: chooseQuality(cell)
+        case .streamSource: chooseStreamSource()
         case .region: chooseRegion(cell)
         case .clearSearches: confirm("Suchverlauf löschen?") { Store.shared.clearSearches() }
         case .clearHistory: confirm("Wiedergabeverlauf löschen?") { Store.shared.clearHistory() }
@@ -165,11 +170,22 @@ final class SettingsViewController: UITableViewController {
             let mark = q == Settings.quality ? "✓ " : ""
             sheet.addAction(UIAlertAction(title: mark + q.title, style: .default) { [weak self] _ in
                 Settings.quality = q
+                Settings.lastQualityLabel = nil
                 self?.tableView.reloadData()
             })
         }
         sheet.addAction(UIAlertAction(title: "Abbrechen", style: .cancel, handler: nil))
         presentSheet(sheet, from: source)
+    }
+
+    private func chooseStreamSource() {
+        let entries = StreamSource.allCases.map { s in
+            MenuEntry(s.title, checked: s == Settings.streamSource) { [weak self] in
+                Settings.streamSource = s
+                self?.tableView.reloadData()
+            }
+        }
+        presentMenu(entries, title: "Stream-Quelle")
     }
 
     private func chooseRegion(_ source: UIView?) {

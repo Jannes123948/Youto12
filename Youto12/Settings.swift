@@ -18,8 +18,32 @@ enum Quality: String, CaseIterable {
     }
 }
 
+enum StreamSource: String, CaseIterable {
+    case auto, hls, dash, mp4
+
+    var title: String {
+        switch self {
+        case .auto: return "Automatisch"
+        case .hls: return "YouTube-HLS"
+        case .dash: return "Eigenes HLS (DASH)"
+        case .mp4: return "MP4 360p (Notlösung)"
+        }
+    }
+}
+
 enum Settings {
     private static let d = UserDefaults.standard
+
+    /// Last quality chosen in a video (e.g. "720p60", "Auto", "Nur Audio"), applied to the next video.
+    static var lastQualityLabel: String? {
+        get { return d.string(forKey: "qualityLabel") }
+        set { d.set(newValue, forKey: "qualityLabel") }
+    }
+
+    static var streamSource: StreamSource {
+        get { return StreamSource(rawValue: d.string(forKey: "streamSource") ?? "") ?? .auto }
+        set { d.set(newValue.rawValue, forKey: "streamSource") }
+    }
 
     static let regions: [(String, String)] = [
         ("DE", "Deutschland"), ("AT", "Österreich"), ("CH", "Schweiz"),

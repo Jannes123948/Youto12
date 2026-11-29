@@ -12,6 +12,7 @@ struct Video: Codable {
     var published: Int?
     var liveNow: Bool?
     var isShort: Bool?
+    var authorThumb: String?
 
     init(videoId: String, title: String) {
         self.videoId = videoId
@@ -73,10 +74,37 @@ struct VideoDetails {
     var audioURL: URL?
     var dash: [DashFormat] = []
     var recommended: [Video] = []
+    var likeText: String?
+    var commentsToken: String?
+    var captions: [CaptionTrack] = []
+    /// Which stream path is used (for the stream info)
+    var sourceName = ""
 
     init(video: Video) {
         self.video = video
     }
+}
+
+struct CaptionTrack {
+    let name: String
+    let languageCode: String
+    let url: String
+    let isAuto: Bool
+}
+
+struct Cue {
+    let start: Double
+    let end: Double
+    let text: String
+}
+
+struct Comment {
+    var author: String
+    var avatar: String?
+    var text: String
+    var published: String?
+    var likes: String?
+    var replies: String?
 }
 
 // MARK: - Lokal gespeichert

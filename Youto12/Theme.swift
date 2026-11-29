@@ -7,6 +7,19 @@ enum Theme {
     static let text = UIColor.white
     static let secondary = UIColor(white: 0.62, alpha: 1)
     static let accent = UIColor(red: 1.0, green: 0.17, blue: 0.17, alpha: 1)
+    static let sheet = UIColor(white: 0.16, alpha: 1)
+
+    /// Rounded button sized to its text (no truncation).
+    static func chip(_ b: UIButton, _ title: String, light: Bool = false) {
+        b.setTitle(title, for: .normal)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
+        b.setTitleColor(light ? .black : .white, for: .normal)
+        b.backgroundColor = light ? .white : card
+        b.layer.cornerRadius = 17
+        b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        b.setContentHuggingPriority(.required, for: .horizontal)
+    }
 
     static func apply() {
         let nb = UINavigationBar.appearance()
@@ -53,7 +66,7 @@ extension UIViewController {
             let start = shorts.firstIndex(where: { $0.videoId == v.videoId }) ?? 0
             navigationController?.pushViewController(ShortsViewController(videos: shorts, start: start), animated: true)
         } else {
-            navigationController?.pushViewController(PlayerViewController(video: v), animated: true)
+            MainTabBarController.shared?.play(v)
         }
     }
 

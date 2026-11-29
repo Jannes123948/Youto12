@@ -2,107 +2,165 @@ import UIKit
 import AVKit
 import AVFoundation
 
+/// Label with inner padding (subtitles).
+final class PaddedLabel: UILabel {
+    var insets = UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.inset(by: insets))
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let s = super.intrinsicContentSize
+        return CGSize(width: s.width + insets.left + insets.right, height: s.height + insets.top + insets.bottom)
+    }
+}
+
+/// Video page. Lives as a child of the `MainTabBarController` and can shrink to a mini player.
 final class PlayerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, AVPlayerViewControllerDelegate {
-    private var video: Video
+    weak var host: MainTabBarController?
+
+    private(set) var video: Video
     private var details: VideoDetails?
     private var errorText: String?
     private var isLoadingDetails = false
-    private var descExpanded = false
+    private var comments: [Comment] = []
+    private var commentsNext: String?
+    private var liked = false
+    private var generation = 0
     private var pipActive = false
     private var wasPlaying = false
-    private var generation = 0
     private var lastFailureAlert = Date.distantPast
+    private(set) var isMini = false
 
     private let avc = AVPlayerViewController()
     private let videoBox = UIView()
+    private let topStrip = UIView()
+    private let collapseButton = UIButton(type: .system)
+    private let gearButton = UIButton(type: .system)
     private let audioCover = RemoteImageView()
-    private let qualityBadge = UIButton(type: .system)
+    private let subtitleLabel = PaddedLabel()
     private let table = UITableView(frame: .zero, style: .plain)
+    private let miniBar = UIView()
+    private let miniTitle = UILabel()
+    private let miniAuthor = UILabel()
+    private let miniPlay = UIButton(type: .system)
+    private let miniClose = UIButton(type: .system)
+    private let miniProgress = UIView()
+    private var videoTap: UITapGestureRecognizer!
+    private var cues: [Cue] = []
+    private var activeCaption: CaptionTrack?
+    private var timeObserver: Any?
+    private let stripHeight: CGFloat = 40
     private var pm: PlayerManager { return PlayerManager.shared }
 
     init(video: Video) {
         self.video = video
         super.init(nibName: nil, bundle: nil)
-        hidesBottomBarWhenPushed = true
     }
 
     required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        if let t = timeObserver { PlayerManager.shared.player.removeTimeObserver(t) }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.bg
-        navigationItem.largeTitleDisplayMode = .never
+        view.clipsToBounds = true
 
+        // Bar above the video: ⌄ (shrink) and ⚙ (quality, speed, subtitles)
+        topStrip.backgroundColor = .black
+        collapseButton.setTitle("⌄", for: .normal)
+        collapseButton.titleLabel?.font = UIFont.systemFont(ofSize: 30, weight: .regular)
+        collapseButton.setTitleColor(.white, for: .normal)
+        collapseButton.contentVerticalAlignment = .top
+        collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
+        gearButton.setTitle("⚙", for: .normal)
+        gearButton.titleLabel?.font = UIFont.systemFont(ofSize: 22)
+        gearButton.setTitleColor(.white, for: .normal)
+        gearButton.addTarget(self, action: #selector(gearTapped), for: .touchUpInside)
+        topStrip.addSubview(collapseButton)
+        topStrip.addSubview(gearButton)
+        topStrip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(stripPanned(_:))))
+        view.addSubview(topStrip)
+
+        // Video
         videoBox.backgroundColor = .black
-        videoBox.translatesAutoresizingMaskIntoConstraints = false
+        videoBox.clipsToBounds = true
         view.addSubview(videoBox)
-
         addChild(avc)
-        avc.view.translatesAutoresizingMaskIntoConstraints = false
+        avc.view.frame = videoBox.bounds
+        avc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         videoBox.addSubview(avc.view)
         avc.didMove(toParent: self)
         avc.player = pm.player
         avc.delegate = self
         avc.allowsPictureInPicturePlayback = true
         avc.updatesNowPlayingInfoCenter = false
-
         if let overlay = avc.contentOverlayView {
-            audioCover.translatesAutoresizingMaskIntoConstraints = false
+            audioCover.frame = overlay.bounds
+            audioCover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             audioCover.contentMode = .scaleAspectFit
             audioCover.isHidden = true
             overlay.addSubview(audioCover)
+            subtitleLabel.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+            subtitleLabel.textColor = .white
+            subtitleLabel.backgroundColor = UIColor(white: 0, alpha: 0.65)
+            subtitleLabel.numberOfLines = 0
+            subtitleLabel.textAlignment = .center
+            subtitleLabel.layer.cornerRadius = 4
+            subtitleLabel.clipsToBounds = true
+            subtitleLabel.isHidden = true
+            subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+            overlay.addSubview(subtitleLabel)
             NSLayoutConstraint.activate([
-                audioCover.topAnchor.constraint(equalTo: overlay.topAnchor),
-                audioCover.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
-                audioCover.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
-                audioCover.trailingAnchor.constraint(equalTo: overlay.trailingAnchor)
+                subtitleLabel.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                subtitleLabel.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -40),
+                subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.9)
             ])
         }
+        videoTap = UITapGestureRecognizer(target: self, action: #selector(expandTapped))
+        videoTap.isEnabled = false
+        videoBox.addGestureRecognizer(videoTap)
+        let swipeDown = UISwipeGestureRecognizer(target: self, action: #selector(collapseTapped))
+        swipeDown.direction = .down
+        swipeDown.cancelsTouchesInView = false
+        videoBox.addGestureRecognizer(swipeDown)
 
-        // Qualitäts-Knopf im Video (wie bei YouTube)
-        qualityBadge.translatesAutoresizingMaskIntoConstraints = false
-        qualityBadge.setTitleColor(.white, for: .normal)
-        qualityBadge.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        qualityBadge.backgroundColor = UIColor(white: 0, alpha: 0.55)
-        qualityBadge.layer.cornerRadius = 13
-        qualityBadge.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
-        qualityBadge.isHidden = true
-        qualityBadge.addTarget(self, action: #selector(qualityBadgeTapped), for: .touchUpInside)
-        videoBox.addSubview(qualityBadge)
-        NSLayoutConstraint.activate([
-            qualityBadge.trailingAnchor.constraint(equalTo: videoBox.trailingAnchor, constant: -8),
-            qualityBadge.topAnchor.constraint(equalTo: videoBox.topAnchor, constant: 44),
-            qualityBadge.heightAnchor.constraint(equalToConstant: 26)
-        ])
-
+        // Info + similar videos
         Theme.styleTable(table)
-        table.translatesAutoresizingMaskIntoConstraints = false
+        table.separatorStyle = .none
         table.dataSource = self
         table.delegate = self
-        table.estimatedRowHeight = 220
-        table.register(VideoCell.self, forCellReuseIdentifier: VideoCell.reuse)
+        table.estimatedRowHeight = 400
+        table.register(FeedCell.self, forCellReuseIdentifier: FeedCell.reuse)
         table.register(VideoInfoCell.self, forCellReuseIdentifier: VideoInfoCell.reuse)
         table.register(UITableViewCell.self, forCellReuseIdentifier: "Status")
         view.addSubview(table)
 
-        let guide = view.safeAreaLayoutGuide
-        let aspect = videoBox.heightAnchor.constraint(equalTo: videoBox.widthAnchor, multiplier: 9.0 / 16.0)
-        aspect.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            videoBox.topAnchor.constraint(equalTo: guide.topAnchor),
-            videoBox.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-            videoBox.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            aspect,
-            videoBox.heightAnchor.constraint(lessThanOrEqualTo: guide.heightAnchor, multiplier: 0.8),
-            avc.view.topAnchor.constraint(equalTo: videoBox.topAnchor),
-            avc.view.bottomAnchor.constraint(equalTo: videoBox.bottomAnchor),
-            avc.view.leadingAnchor.constraint(equalTo: videoBox.leadingAnchor),
-            avc.view.trailingAnchor.constraint(equalTo: videoBox.trailingAnchor),
-            table.topAnchor.constraint(equalTo: videoBox.bottomAnchor),
-            table.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            table.trailingAnchor.constraint(equalTo: view.trailingAnchor)
-        ])
+        // Mini player
+        miniBar.backgroundColor = Theme.sheet
+        miniTitle.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
+        miniTitle.textColor = .white
+        miniAuthor.font = UIFont.systemFont(ofSize: 12)
+        miniAuthor.textColor = Theme.secondary
+        miniPlay.titleLabel?.font = UIFont.systemFont(ofSize: 22)
+        miniPlay.setTitleColor(.white, for: .normal)
+        miniPlay.addTarget(self, action: #selector(miniPlayTapped), for: .touchUpInside)
+        miniClose.setTitle("✕", for: .normal)
+        miniClose.titleLabel?.font = UIFont.systemFont(ofSize: 20)
+        miniClose.setTitleColor(.white, for: .normal)
+        miniClose.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        for v in [miniTitle, miniAuthor, miniPlay, miniClose] as [UIView] { miniBar.addSubview(v) }
+        miniBar.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expandTapped)))
+        let swipeUp = UISwipeGestureRecognizer(target: self, action: #selector(expandTapped))
+        swipeUp.direction = .up
+        miniBar.addGestureRecognizer(swipeUp)
+        view.addSubview(miniBar)
+        miniProgress.backgroundColor = Theme.accent
+        view.addSubview(miniProgress)
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(appWillResignActive),
@@ -113,28 +171,119 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                        name: UIApplication.didBecomeActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(storeChanged), name: .storeChanged, object: nil)
 
+        timeObserver = pm.player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+                                                         queue: .main) { [weak self] _ in self?.tick() }
+        pm.onFailure = { [weak self] msg in self?.playbackFailed(msg) }
+        pm.onReloaded = { [weak self] in self?.updateQualityUI() }
+        setMini(isMini)
         loadDetails()
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        avc.player = pm.player
-        pm.onFailure = { [weak self] msg in self?.playbackFailed(msg) }
-        // Zurück aus einem anderen Video (z. B. über einen Kanal): eigenes Video wieder starten
-        if let d = details, pm.currentVideoId != d.video.videoId {
-            startPlayback(d)
-            table.reloadData()
+    // MARK: Layout (full screen ↔ mini player)
+
+    func setMini(_ mini: Bool) {
+        isMini = mini
+        guard isViewLoaded, videoTap != nil else { return }
+        avc.showsPlaybackControls = !mini
+        videoTap.isEnabled = mini
+        updateMini()
+        view.setNeedsLayout()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let w = view.bounds.width, h = view.bounds.height
+        let safe = view.safeAreaInsets
+        if isMini {
+            topStrip.isHidden = true
+            table.isHidden = true
+            miniBar.isHidden = false
+            miniProgress.isHidden = false
+            let vw = ((h - 2) * 16 / 9).rounded()
+            videoBox.frame = CGRect(x: 0, y: 0, width: vw, height: h - 2)
+            miniBar.frame = CGRect(x: vw, y: 0, width: w - vw, height: h - 2)
+            let bw = miniBar.bounds.width
+            miniClose.frame = CGRect(x: bw - 44, y: 0, width: 44, height: miniBar.bounds.height)
+            miniPlay.frame = CGRect(x: bw - 88, y: 0, width: 44, height: miniBar.bounds.height)
+            miniTitle.frame = CGRect(x: 10, y: 10, width: max(0, bw - 98), height: 18)
+            miniAuthor.frame = CGRect(x: 10, y: 30, width: max(0, bw - 98), height: 16)
+        } else {
+            topStrip.isHidden = false
+            table.isHidden = false
+            miniBar.isHidden = true
+            miniProgress.isHidden = true
+            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: safe.top + stripHeight)
+            collapseButton.frame = CGRect(x: 4 + safe.left, y: safe.top, width: 48, height: stripHeight)
+            gearButton.frame = CGRect(x: w - 52 - safe.right, y: safe.top, width: 48, height: stripHeight)
+            let available = h - topStrip.frame.maxY - 120
+            let vh = min((w * 9 / 16).rounded(), max(available, 160))
+            videoBox.frame = CGRect(x: 0, y: topStrip.frame.maxY, width: w, height: vh)
+            table.frame = CGRect(x: 0, y: videoBox.frame.maxY, width: w, height: h - videoBox.frame.maxY)
         }
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        if isMovingFromParent {
-            pm.stop()
+    private func updateMini() {
+        miniTitle.text = video.title
+        miniAuthor.text = video.author
+        miniPlay.setTitle(pm.player.rate > 0 ? "❚❚" : "▶︎", for: .normal)
+    }
+
+    @objc private func collapseTapped() { host?.setMini(true, animated: true) }
+    @objc private func expandTapped() { host?.setMini(false, animated: true) }
+    @objc private func closeTapped() { host?.closePlayer() }
+
+    @objc private func miniPlayTapped() {
+        if pm.player.rate > 0 { pm.player.pause() } else { pm.player.play() }
+        updateMini()
+    }
+
+    @objc private func stripPanned(_ g: UIPanGestureRecognizer) {
+        let y = max(0, g.translation(in: view).y)
+        switch g.state {
+        case .changed:
+            view.transform = CGAffineTransform(translationX: 0, y: y)
+        case .ended, .cancelled:
+            if y > 90 || g.velocity(in: view).y > 700 {
+                host?.setMini(true, animated: true)
+            } else {
+                UIView.animate(withDuration: 0.2) { self.view.transform = .identity }
+            }
+        default:
+            break
         }
     }
 
-    // MARK: Laden & Abspielen
+    private func tick() {
+        let t = pm.position
+        if activeCaption != nil, let c = cues.first(where: { $0.start <= t && t < $0.end }) {
+            if subtitleLabel.text != c.text { subtitleLabel.text = c.text }
+            subtitleLabel.isHidden = false
+        } else {
+            subtitleLabel.isHidden = true
+        }
+        if isMini {
+            let dur = pm.player.currentItem?.duration.seconds ?? 0
+            let f = dur.isFinite && dur > 0 ? CGFloat(t / dur) : 0
+            miniProgress.frame = CGRect(x: 0, y: view.bounds.height - 2, width: view.bounds.width * min(1, f), height: 2)
+            let title = pm.player.rate > 0 ? "❚❚" : "▶︎"
+            if miniPlay.title(for: .normal) != title { miniPlay.setTitle(title, for: .normal) }
+        }
+    }
+
+    // MARK: Loading & playback
+
+    func load(_ v: Video) {
+        video = v
+        comments = []
+        commentsNext = nil
+        cues = []
+        activeCaption = nil
+        liked = false
+        subtitleLabel.isHidden = true
+        updateMini()
+        loadDetails()
+        table.setContentOffset(.zero, animated: false)
+    }
 
     private func loadDetails() {
         generation += 1
@@ -142,7 +291,6 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         details = nil
         errorText = nil
         isLoadingDetails = true
-        descExpanded = false
         audioCover.setURL(video.largeThumbnailURL)
         table.reloadData()
         InnerTube.shared.videoDetails(video.videoId) { [weak self] result in
@@ -153,12 +301,25 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                 self.details = d
                 var v = d.video
                 if v.publishedText == nil { v.publishedText = self.video.publishedText }
+                if v.authorThumb == nil { v.authorThumb = d.authorThumb ?? self.video.authorThumb }
                 v.isShort = self.video.isShort
                 self.video = v
+                self.updateMini()
                 self.startPlayback(d)
+                self.loadCommentPreview(gen)
             case .failure(let e):
                 self.errorText = e.localizedDescription
             }
+            self.table.reloadData()
+        }
+    }
+
+    private func loadCommentPreview(_ gen: Int) {
+        guard let token = details?.commentsToken else { return }
+        InnerTube.shared.comments(token) { [weak self] r in
+            guard let self = self, gen == self.generation, case .success(let (list, next)) = r else { return }
+            self.comments = list
+            self.commentsNext = next
             self.table.reloadData()
         }
     }
@@ -172,31 +333,20 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         let start = Store.shared.resumePosition(d.video.videoId, length: d.video.lengthSeconds)
         Store.shared.addHistory(video)
         pm.play(d, options: opts, option: choice, startAt: start)
-        updateAudioCover()
+        updateQualityUI()
     }
 
-    private func updateAudioCover() {
+    private func updateQualityUI() {
         audioCover.isHidden = !(pm.currentOption?.audioOnly ?? false)
-        let label = pm.currentOption?.label ?? ""
-        qualityBadge.setTitle(label.isEmpty ? "⚙" : "⚙ " + label, for: .normal)
-        qualityBadge.isHidden = pm.options.isEmpty
-    }
-
-    @objc private func qualityBadgeTapped() {
-        chooseQuality(from: qualityBadge)
+        table.reloadData()
     }
 
     private func playbackFailed(_ msg: String) {
-        guard Date().timeIntervalSince(lastFailureAlert) > 3, presentedViewController == nil else { return }
+        guard Date().timeIntervalSince(lastFailureAlert) > 3, presentedViewController == nil, !isMini else { return }
         lastFailureAlert = Date()
         let a = UIAlertController(title: "Wiedergabe fehlgeschlagen",
-                                  message: msg + "\n\nTipp: eine andere Qualität wählen, z. B. „360p (MP4)“.",
+                                  message: msg + "\n\nTipp: unter ⚙ eine andere Qualität wählen oder in den Einstellungen die Stream-Quelle wechseln.",
                                   preferredStyle: .alert)
-        if pm.options.count > 1 {
-            a.addAction(UIAlertAction(title: "Andere Qualität", style: .default) { [weak self] _ in
-                self?.chooseQuality(from: nil)
-            })
-        }
         a.addAction(UIAlertAction(title: "Erneut versuchen", style: .default) { [weak self] _ in
             if let o = self?.pm.currentOption { self?.pm.switchTo(o) }
         })
@@ -204,28 +354,89 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         present(a, animated: true, completion: nil)
     }
 
-    // MARK: Aktionen
+    // MARK: ⚙ menu (quality, speed, subtitles)
 
     private func currentResolution() -> String? {
         guard let size = pm.player.currentItem?.presentationSize, size.width > 0 else { return nil }
         return "\(Int(min(size.width, size.height)))p"
     }
 
-    private func chooseQuality(from source: UIView?) {
-        guard !pm.options.isEmpty else { return }
-        let now = currentResolution().map { "Aktuell: \($0)" }
-        let sheet = UIAlertController(title: "Qualität", message: now, preferredStyle: .actionSheet)
-        for o in pm.options {
-            let mark = o.label == pm.currentOption?.label ? "✓ " : ""
-            sheet.addAction(UIAlertAction(title: mark + o.label, style: .default) { [weak self] _ in
-                self?.pm.switchTo(o)
-                self?.updateAudioCover()
-                self?.table.reloadData()
-            })
-        }
-        sheet.addAction(UIAlertAction(title: "Abbrechen", style: .cancel, handler: nil))
-        presentSheet(sheet, from: source)
+    private func qualityDetail() -> String {
+        let label = pm.currentOption?.label ?? "–"
+        if label.hasPrefix("Auto"), let r = currentResolution() { return "\(label) (\(r))" }
+        return label
     }
+
+    @objc private func gearTapped() { showPlayerMenu() }
+
+    private func showPlayerMenu() {
+        var entries: [MenuEntry] = []
+        entries.append(MenuEntry.sub("Qualität", icon: "⚙", detail: qualityDetail()) { [weak self] in
+            guard let self = self else { return ("Qualität", []) }
+            let current = self.pm.currentOption?.label
+            let list = self.pm.options.map { o in
+                MenuEntry(o.label, checked: o.label == current) { [weak self] in
+                    self?.selectQuality(o)
+                }
+            }
+            return ("Qualität (wird gemerkt)", list)
+        })
+        let speed = pm.speed
+        entries.append(MenuEntry.sub("Wiedergabegeschwindigkeit", icon: "⏱", detail: speed == 1 ? "Normal" : Fmt.speed(speed)) {
+            let speeds: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+            let list = speeds.map { s in
+                MenuEntry(s == 1 ? "Normal" : Fmt.speed(s), checked: s == PlayerManager.shared.speed) {
+                    PlayerManager.shared.speed = s
+                }
+            }
+            return ("Wiedergabegeschwindigkeit", list)
+        })
+        let captions = details?.captions ?? []
+        let activeURL = activeCaption?.url
+        entries.append(MenuEntry.sub("Untertitel", icon: "💬", detail: activeCaption?.name ?? "Aus") { [weak self] in
+            var list = [MenuEntry("Aus", checked: activeURL == nil) { [weak self] in self?.setCaption(nil) }]
+            for t in captions {
+                list.append(MenuEntry(t.name, checked: t.url == activeURL) { [weak self] in
+                    self?.setCaption(t)
+                })
+            }
+            if captions.isEmpty { list.append(MenuEntry("Keine Untertitel verfügbar")) }
+            _ = self
+            return ("Untertitel", list)
+        })
+        entries.append(MenuEntry("Stream-Infos", icon: "ℹ︎") { [weak self] in self?.showStreamInfo() })
+        presentMenu(entries)
+    }
+
+    private func selectQuality(_ o: StreamOption) {
+        Settings.lastQualityLabel = o.label
+        pm.switchTo(o)
+        updateQualityUI()
+    }
+
+    private func setCaption(_ t: CaptionTrack?) {
+        activeCaption = t
+        cues = []
+        subtitleLabel.isHidden = true
+        guard let track = t else { return }
+        InnerTube.shared.captions(track) { [weak self] list in
+            guard let self = self, self.activeCaption?.url == track.url else { return }
+            self.cues = list
+        }
+    }
+
+    private func showStreamInfo() {
+        var lines: [String] = []
+        let source = details?.sourceName ?? ""
+        lines.append("Quelle: " + (source.isEmpty ? "–" : source))
+        lines.append("Qualität: " + qualityDetail())
+        lines.append("Position: " + Fmt.duration(Int(pm.position)))
+        let log = pm.errorLog.suffix(6)
+        lines.append(log.isEmpty ? "Keine Fehler." : "Letzte Meldungen:\n" + log.joined(separator: "\n"))
+        showAlert("Stream-Infos", lines.joined(separator: "\n"))
+    }
+
+    // MARK: Actions
 
     private func share(from source: UIView) {
         guard let url = video.shareURL else { return }
@@ -239,19 +450,51 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     private func toggleSubscription() {
         guard let id = video.authorId else { return }
-        Store.shared.toggleSubscription(ChannelRef(authorId: id, author: video.author ?? "", thumbnail: details?.authorThumb))
+        Store.shared.toggleSubscription(ChannelRef(authorId: id, author: video.author ?? "",
+                                                   thumbnail: details?.authorThumb ?? video.authorThumb))
+    }
+
+    private func toggleLike() {
+        guard Account.isLoggedIn else {
+            showAlert("Anmelden", "Zum Liken melde dich mit Google an: Mediathek → ⚙ → „Mit Google anmelden“.")
+            return
+        }
+        let id = video.videoId
+        InnerTube.shared.like(id, remove: liked) { [weak self] ok in
+            guard let self = self, self.video.videoId == id else { return }
+            if ok { self.liked.toggle() } else { self.showAlert("Fehler", "„Mag ich“ konnte nicht gesetzt werden.") }
+            self.table.reloadData()
+        }
+    }
+
+    private func openChannelFromPlayer() {
+        guard let id = video.authorId else { return }
+        host?.minimizeAndPush(ChannelViewController(channelId: id, name: video.author ?? ""))
+    }
+
+    private func showDescription() {
+        presentSheet(title: "Beschreibung", content: DescriptionViewController(video: video, details: details))
+    }
+
+    private func showComments() {
+        let vc: CommentsViewController
+        if comments.isEmpty {
+            vc = CommentsViewController(initial: [], token: details?.commentsToken)
+        } else {
+            vc = CommentsViewController(initial: comments, token: commentsNext)
+        }
+        presentSheet(title: "Kommentare", content: vc)
     }
 
     @objc private func storeChanged() {
-        // Always reload completely: the row count can change at the same moment
-        // (loading row disappears) - a partial reload would crash the app.
+        // Always reload completely (partial updates can crash while the row count changes)
         table.reloadData()
     }
 
-    // MARK: Hintergrund-Wiedergabe
+    // MARK: Background playback
 
-    // iOS pausiert Videos, sobald die App in den Hintergrund geht, solange der Player an einer Bildschicht hängt.
-    // Deshalb schon beim Inaktivwerden (Home-Taste, Sperren) trennen und im Hintergrund sofort weiterspielen.
+    // iOS pauses videos when the app goes to the background, as long as the player is attached to a video layer.
+    // So detach as soon as the app becomes inactive (home button, lock) and keep playing right away in the background.
     @objc private func appWillResignActive() {
         wasPlaying = pm.player.rate > 0
         guard Settings.backgroundAudio, !pipActive, wasPlaying, pm.current != nil else { return }
@@ -269,7 +512,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         if avc.player == nil { avc.player = pm.player }
     }
 
-    // MARK: Bild-in-Bild (iPad)
+    // MARK: Picture in picture (iPad)
 
     func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
         pipActive = true
@@ -296,28 +539,21 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        return indexPath.section == 1 ? VideoCell.height : UITableView.automaticDimension
-    }
-
-    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard section == 1, !(details?.recommended.isEmpty ?? true) else { return nil }
-        let l = UILabel()
-        l.text = "   Ähnliche Videos"
-        l.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-        l.textColor = Theme.secondary
-        l.backgroundColor = Theme.bg
-        return l
-    }
-
-    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        guard section == 1, !(details?.recommended.isEmpty ?? true) else { return 0 }
-        return 32
+        return indexPath.section == 1 ? FeedCell.height(for: tableView.bounds.width) : UITableView.automaticDimension
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if indexPath.section == 1 {
-            let cell = tableView.dequeueReusableCell(withIdentifier: VideoCell.reuse, for: indexPath) as! VideoCell
-            if let d = details { cell.configure(d.recommended[indexPath.row]) }
+            let cell = tableView.dequeueReusableCell(withIdentifier: FeedCell.reuse, for: indexPath) as! FeedCell
+            if let d = details, indexPath.row < d.recommended.count {
+                let v = d.recommended[indexPath.row]
+                cell.configure(v, progress: 0)
+                cell.onMore = { [weak self] in self?.showVideoMenu(v) }
+                cell.onChannel = { [weak self] in
+                    guard let id = v.authorId else { return }
+                    self?.host?.minimizeAndPush(ChannelViewController(channelId: id, name: v.author ?? ""))
+                }
+            }
             return cell
         }
         if indexPath.row == 1 {
@@ -339,24 +575,21 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         cell.configure(video: video, details: details,
                        subscribed: Store.shared.isSubscribed(video.authorId),
                        favorite: Store.shared.isFavorite(video.videoId),
+                       liked: liked,
                        quality: pm.currentOption?.label,
-                       expanded: descExpanded)
-        cell.onChannel = { [weak self] in
-            guard let self = self, let id = self.video.authorId else { return }
-            self.openChannel(id: id, name: self.video.author ?? "")
-        }
+                       commentPreview: comments.first,
+                       hasComments: details?.commentsToken != nil)
+        cell.onChannel = { [weak self] in self?.openChannelFromPlayer() }
         cell.onSubscribe = { [weak self] in self?.toggleSubscription() }
-        cell.onFavorite = { [weak self] in
+        cell.onLike = { [weak self] in self?.toggleLike() }
+        cell.onShare = { [weak self] src in self?.share(from: src) }
+        cell.onSave = { [weak self] in
             guard let self = self else { return }
             Store.shared.toggleFavorite(self.video)
         }
-        cell.onQuality = { [weak self] src in self?.chooseQuality(from: src) }
-        cell.onShare = { [weak self] src in self?.share(from: src) }
-        cell.onToggleDescription = { [weak self] in
-            guard let self = self else { return }
-            self.descExpanded.toggle()
-            self.table.reloadData()
-        }
+        cell.onQuality = { [weak self] in self?.showPlayerMenu() }
+        cell.onDescription = { [weak self] in self?.showDescription() }
+        cell.onComments = { [weak self] in self?.showComments() }
         return cell
     }
 
@@ -374,9 +607,12 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             }
             return
         }
-        guard let d = details else { return }
-        video = d.recommended[indexPath.row]
-        loadDetails()
-        table.setContentOffset(.zero, animated: false)
+        guard let d = details, indexPath.row < d.recommended.count else { return }
+        let v = d.recommended[indexPath.row]
+        if v.isShort == true {
+            host?.minimizeAndPush(ShortsViewController(videos: [v], start: 0))
+        } else {
+            load(v)
+        }
     }
 }

@@ -35,6 +35,38 @@ enum Icons {
         stroke(p, 2)
     }
 
+    /// App logo (colored): red circle with a play triangle.
+    static let logo: UIImage = {
+        let r = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24))
+        return r.image { _ in
+            Theme.accent.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 24, height: 24)).fill()
+            UIColor.white.setFill()
+            let t = UIBezierPath()
+            t.move(to: CGPoint(x: 9.5, y: 7))
+            t.addLine(to: CGPoint(x: 9.5, y: 17))
+            t.addLine(to: CGPoint(x: 17.5, y: 12))
+            t.close()
+            t.fill()
+        }
+    }()
+
+    /// Shorts symbol in color (for the shorts row in the feed).
+    static let shortsColored: UIImage = {
+        let r = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22))
+        return r.image { _ in
+            Theme.accent.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 5, y: 1, width: 12, height: 20), cornerRadius: 4).fill()
+            UIColor.white.setFill()
+            let t = UIBezierPath()
+            t.move(to: CGPoint(x: 9, y: 7.5))
+            t.addLine(to: CGPoint(x: 9, y: 14.5))
+            t.addLine(to: CGPoint(x: 14, y: 11))
+            t.close()
+            t.fill()
+        }
+    }()
+
     static let shorts: UIImage = make {
         stroke(UIBezierPath(roundedRect: CGRect(x: 7, y: 2.5, width: 12, height: 21), cornerRadius: 3.5), 2)
         let tri = UIBezierPath()

@@ -33,6 +33,10 @@ enum Fmt {
         return "gerade eben"
     }
 
+    static func speed(_ s: Float) -> String {
+        return String(format: "%g", s).replacingOccurrences(of: ".", with: ",") + "x"
+    }
+
     static func meta(_ v: Video) -> String {
         var parts: [String] = []
         if let t = v.viewText, !t.isEmpty { parts.append(t) }

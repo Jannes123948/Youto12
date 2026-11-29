@@ -13,6 +13,7 @@ final class SubscriptionsViewController: VideoListViewController {
         seg.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
         navigationItem.titleView = seg
         super.viewDidLoad()
+        installTopBar(logo: false)
         NotificationCenter.default.addObserver(self, selector: #selector(storeChanged), name: .storeChanged, object: nil)
     }
 
@@ -100,7 +101,7 @@ final class SubscriptionsViewController: VideoListViewController {
     }
 
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        return showChannels ? ChannelCell.height : VideoCell.height
+        return showChannels ? ChannelCell.height : super.tableView(tableView, heightForRowAt: indexPath)
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {

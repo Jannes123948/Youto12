@@ -37,10 +37,7 @@ final class LibraryViewController: VideoListViewController {
         done(.success(isHistory ? Store.shared.history.map { $0.video } : Store.shared.favorites))
     }
 
-    override func progress(for v: Video) -> Double {
-        guard let e = Store.shared.entry(v.videoId), let l = v.lengthSeconds, l > 0 else { return 0 }
-        return e.position / Double(l)
-    }
+    override var largeCells: Bool { return false }
 
     @objc private func openSettings() {
         navigationController?.pushViewController(SettingsViewController(), animated: true)

@@ -1,29 +1,38 @@
 import UIKit
 
-/// Basis für alle Video-Listen: Laden, Nachladen beim Scrollen, Ziehen zum Aktualisieren, Fehlermeldungen.
+/// Basis für alle Video-Listen: große Kacheln (oder kompakte Zeilen), optionale Shorts-Reihe,
+/// Nachladen beim Scrollen, Ziehen zum Aktualisieren, Fehlermeldungen.
 class VideoListViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     let table = UITableView(frame: .zero, style: .plain)
     var videos: [Video] = []
+    /// Shorts-Reihe im Feed (leer = keine)
+    var shelf: [Video] = []
+    let shelfRow = 2
     var nextPage = 1
     var canLoadMore = false
     private(set) var isLoading = false
     private var generation = 0
     private let refresher = UIRefreshControl()
 
-    // Überschreibbar
+    // Overridable
     var pagingEnabled: Bool { return false }
     var emptyMessage: String { return "Keine Videos gefunden." }
+    var largeCells: Bool { return true }
 
     func fetch(page: Int, done: @escaping (Result<[Video], Error>) -> Void) {
         done(.success([]))
     }
 
-    func progress(for v: Video) -> Double { return 0 }
+    func progress(for v: Video) -> Double {
+        guard let e = Store.shared.entry(v.videoId), let l = v.lengthSeconds, l > 0 else { return 0 }
+        return e.position / Double(l)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.bg
         Theme.styleTable(table)
+        table.separatorStyle = largeCells ? .none : .singleLine
         table.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(table)
         NSLayoutConstraint.activate([
@@ -35,7 +44,9 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
         table.dataSource = self
         table.delegate = self
         table.register(VideoCell.self, forCellReuseIdentifier: VideoCell.reuse)
+        table.register(FeedCell.self, forCellReuseIdentifier: FeedCell.reuse)
         table.register(ChannelCell.self, forCellReuseIdentifier: ChannelCell.reuse)
+        table.register(ShortsShelfCell.self, forCellReuseIdentifier: ShortsShelfCell.reuse)
         refresher.tintColor = .white
         refresher.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
         table.refreshControl = refresher
@@ -101,41 +112,78 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
         }
     }
 
+    // MARK: Index-Umrechnung (Shorts-Reihe)
+
+    private var hasShelf: Bool { return !shelf.isEmpty && videos.count >= shelfRow }
+
+    func isShelfRow(_ row: Int) -> Bool { return hasShelf && row == shelfRow }
+
+    func video(at row: Int) -> Video? {
+        var i = row
+        if hasShelf {
+            if row == shelfRow { return nil }
+            if row > shelfRow { i = row - 1 }
+        }
+        return i < videos.count ? videos[i] : nil
+    }
+
     // MARK: Table
 
     func numberOfSections(in tableView: UITableView) -> Int { return 1 }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return videos.count
+        return videos.count + (hasShelf ? 1 : 0)
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if isShelfRow(indexPath.row) {
+            let cell = tableView.dequeueReusableCell(withIdentifier: ShortsShelfCell.reuse, for: indexPath) as! ShortsShelfCell
+            cell.shorts = shelf
+            cell.onSelect = { [weak self] i in
+                guard let self = self, i < self.shelf.count else { return }
+                self.openVideo(self.shelf[i], in: self.shelf)
+            }
+            return cell
+        }
+        guard let v = video(at: indexPath.row) else { return UITableViewCell() }
+        if largeCells {
+            let cell = tableView.dequeueReusableCell(withIdentifier: FeedCell.reuse, for: indexPath) as! FeedCell
+            cell.configure(v, progress: progress(for: v))
+            cell.onMore = { [weak self] in self?.showVideoMenu(v) }
+            cell.onChannel = { [weak self] in
+                guard let id = v.authorId else { return }
+                self?.openChannel(id: id, name: v.author ?? "")
+            }
+            return cell
+        }
         let cell = tableView.dequeueReusableCell(withIdentifier: VideoCell.reuse, for: indexPath) as! VideoCell
-        let v = videos[indexPath.row]
         cell.configure(v, progress: progress(for: v))
         return cell
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        return VideoCell.height
+        if isShelfRow(indexPath.row) { return ShortsShelfCell.height }
+        return largeCells ? FeedCell.height(for: tableView.bounds.width) : VideoCell.height
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        if canLoadMore && !isLoading && indexPath.row >= videos.count - 5 {
+        let total = self.tableView(tableView, numberOfRowsInSection: 0)
+        if canLoadMore && !isLoading && indexPath.row >= total - 5 {
             load(reset: false)
         }
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        openVideo(videos[indexPath.row], in: videos)
+        guard let v = video(at: indexPath.row) else { return }
+        openVideo(v, in: videos)
     }
 
     func tableView(_ tableView: UITableView,
                    trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        let v = videos[indexPath.row]
+        guard let v = video(at: indexPath.row) else { return nil }
         let fav = Store.shared.isFavorite(v.videoId)
-        let a = UIContextualAction(style: .normal, title: fav ? "Kein Favorit" : "Favorit") { _, _, done in
+        let a = UIContextualAction(style: .normal, title: fav ? "Entfernen" : "Speichern") { _, _, done in
             Store.shared.toggleFavorite(v)
             done(true)
         }
@@ -145,8 +193,7 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
 
     func tableView(_ tableView: UITableView,
                    leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        let v = videos[indexPath.row]
-        guard let id = v.authorId else { return nil }
+        guard let v = video(at: indexPath.row), let id = v.authorId else { return nil }
         let a = UIContextualAction(style: .normal, title: "Kanal") { [weak self] _, _, done in
             self?.openChannel(id: id, name: v.author ?? "")
             done(true)
