@@ -1,0 +1,217 @@
+import UIKit
+import AVFoundation
+import MediaPlayer
+
+struct StreamOption {
+    let label: String
+    let url: URL
+    let height: Int
+    let audioOnly: Bool
+}
+
+enum Streams {
+    static func options(for d: VideoDetails) -> [StreamOption] {
+        let api = Invidious.shared
+        var out: [StreamOption] = []
+        if d.video.liveNow == true, let u = api.absolute(d.hlsUrl) {
+            out.append(StreamOption(label: "Live", url: u, height: 100_000, audioOnly: false))
+        }
+        for f in d.formatStreams {
+            guard let u = api.absolute(f.url) else { continue }
+            let label = f.label ?? "Video"
+            if out.contains(where: { $0.label == label }) { continue }
+            out.append(StreamOption(label: label, url: u, height: leadingNumber(label), audioOnly: false))
+        }
+        out.sort { $0.height > $1.height }
+        if out.isEmpty {
+            let local = Settings.proxy ? "&local=true" : ""
+            if let u = URL(string: api.base + "/latest_version?id=" + d.video.videoId + "&itag=18" + local) {
+                out.append(StreamOption(label: "360p", url: u, height: 360, audioOnly: false))
+            }
+        }
+        let audios = d.adaptiveFormats
+            .filter { $0.type.hasPrefix("audio/mp4") && $0.url != nil }
+            .sorted { $0.bitrate > $1.bitrate }
+        if let a = audios.first, let u = api.absolute(a.url) {
+            out.append(StreamOption(label: "Nur Audio", url: u, height: 0, audioOnly: true))
+        }
+        return out
+    }
+
+    static func preferred(_ opts: [StreamOption]) -> StreamOption? {
+        let videos = opts.filter { !$0.audioOnly }
+        switch Settings.quality {
+        case .best:
+            return videos.first ?? opts.first
+        case .hd720:
+            return videos.first(where: { $0.height <= 720 }) ?? videos.last ?? opts.first
+        case .sd360:
+            return videos.first(where: { $0.height <= 360 }) ?? videos.last ?? opts.first
+        case .audio:
+            return opts.first(where: { $0.audioOnly }) ?? videos.first
+        }
+    }
+
+    private static func leadingNumber(_ s: String) -> Int {
+        return Int(String(s.prefix(while: { $0 >= "0" && $0 <= "9" }))) ?? 0
+    }
+}
+
+/// Ein gemeinsamer AVPlayer für die ganze App: Hintergrund-Wiedergabe, Sperrbildschirm, Kontrollzentrum.
+final class PlayerManager: NSObject {
+    static let shared = PlayerManager()
+
+    let player = AVPlayer()
+    private(set) var current: VideoDetails?
+    private(set) var options: [StreamOption] = []
+    private(set) var currentOption: StreamOption?
+    var onFailure: ((String) -> Void)?
+
+    private var timeObserver: Any?
+    private var statusObservation: NSKeyValueObservation?
+    private var rateObservation: NSKeyValueObservation?
+    private var artwork: MPMediaItemArtwork?
+
+    var currentVideoId: String? { return current?.video.videoId }
+
+    var position: Double {
+        let s = player.currentTime().seconds
+        return s.isFinite ? s : 0
+    }
+
+    private override init() {
+        super.init()
+        setupRemoteCommands()
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 1),
+                                                      queue: .main) { [weak self] _ in
+            self?.saveProgress()
+            self?.updateNowPlaying()
+        }
+        rateObservation = player.observe(\.rate, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.updateNowPlaying() }
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(itemDidEnd(_:)),
+                                               name: .AVPlayerItemDidPlayToEndTime, object: nil)
+    }
+
+    func play(_ d: VideoDetails, options: [StreamOption], option: StreamOption, startAt: Double) {
+        saveProgress()
+        current = d
+        self.options = options
+        currentOption = option
+        artwork = nil
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let item = AVPlayerItem(url: option.url)
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            let msg = item.error?.localizedDescription ?? "Unbekannter Fehler"
+            DispatchQueue.main.async { self?.onFailure?(msg) }
+        }
+        player.replaceCurrentItem(with: item)
+        if startAt > 1 {
+            player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
+        }
+        player.play()
+        loadArtwork(for: d.video)
+        updateNowPlaying()
+    }
+
+    func switchTo(_ option: StreamOption) {
+        guard let d = current else { return }
+        play(d, options: options, option: option, startAt: position)
+    }
+
+    func stop() {
+        saveProgress()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        statusObservation = nil
+        current = nil
+        currentOption = nil
+        options = []
+        artwork = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func saveProgress() {
+        guard let d = current else { return }
+        let p = position
+        if p > 0 { Store.shared.updatePosition(d.video.videoId, p) }
+    }
+
+    func seek(by delta: Double) {
+        let t = max(0, position + delta)
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 600))
+        updateNowPlaying()
+    }
+
+    @objc private func itemDidEnd(_ n: Notification) {
+        guard let item = n.object as? AVPlayerItem, item == player.currentItem, let d = current else { return }
+        Store.shared.updatePosition(d.video.videoId, 0)
+        updateNowPlaying()
+    }
+
+    // MARK: Sperrbildschirm / Kontrollzentrum
+
+    private func setupRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.addTarget { [weak self] _ in
+            self?.player.play()
+            return .success
+        }
+        c.pauseCommand.addTarget { [weak self] _ in
+            self?.player.pause()
+            return .success
+        }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let p = self?.player else { return .commandFailed }
+            if p.rate > 0 { p.pause() } else { p.play() }
+            return .success
+        }
+        c.skipForwardCommand.preferredIntervals = [15]
+        c.skipForwardCommand.addTarget { [weak self] _ in
+            self?.seek(by: 15)
+            return .success
+        }
+        c.skipBackwardCommand.preferredIntervals = [15]
+        c.skipBackwardCommand.addTarget { [weak self] _ in
+            self?.seek(by: -15)
+            return .success
+        }
+        c.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            self?.player.seek(to: CMTime(seconds: e.positionTime, preferredTimescale: 600))
+            return .success
+        }
+        c.nextTrackCommand.isEnabled = false
+        c.previousTrackCommand.isEnabled = false
+    }
+
+    func updateNowPlaying() {
+        guard let d = current else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: d.video.title,
+            MPMediaItemPropertyArtist: d.video.author ?? "",
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: player.rate
+        ]
+        if let dur = player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = dur
+        } else if let l = d.video.lengthSeconds, l > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = Double(l)
+        }
+        if let a = artwork { info[MPMediaItemPropertyArtwork] = a }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func loadArtwork(for v: Video) {
+        guard let url = URL(string: "https://i.ytimg.com/vi/\(v.videoId)/hqdefault.jpg") else { return }
+        let id = v.videoId
+        ImageLoader.shared.load(url) { [weak self] img in
+            guard let self = self, let img = img, self.currentVideoId == id else { return }
+            self.artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+            self.updateNowPlaying()
+        }
+    }
+}

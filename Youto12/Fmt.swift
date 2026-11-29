@@ -1,0 +1,46 @@
+import Foundation
+
+/// Formatierung auf Deutsch.
+enum Fmt {
+    static func duration(_ s: Int) -> String {
+        let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
+        return String(format: "%d:%02d", m, sec)
+    }
+
+    static func number(_ n: Int) -> String {
+        func short(_ v: Double, _ unit: String) -> String {
+            var s = v >= 10 ? String(format: "%.0f", v) : String(format: "%.1f", v)
+            if s.hasSuffix(".0") { s = String(s.dropLast(2)) }
+            return s.replacingOccurrences(of: ".", with: ",") + " " + unit
+        }
+        if n >= 1_000_000_000 { return short(Double(n) / 1e9, "Mrd.") }
+        if n >= 1_000_000 { return short(Double(n) / 1e6, "Mio.") }
+        if n >= 1_000 { return short(Double(n) / 1e3, "Tsd.") }
+        return String(n)
+    }
+
+    static func ago(_ ts: Int) -> String {
+        let diff = max(0, Int(Date().timeIntervalSince1970) - ts)
+        let units: [(Int, String, String)] = [
+            (31_536_000, "Jahr", "Jahren"), (2_592_000, "Monat", "Monaten"), (604_800, "Woche", "Wochen"),
+            (86_400, "Tag", "Tagen"), (3_600, "Stunde", "Stunden"), (60, "Minute", "Minuten")
+        ]
+        for (seconds, one, many) in units where diff >= seconds {
+            let v = diff / seconds
+            return "vor \(v) \(v == 1 ? one : many)"
+        }
+        return "gerade eben"
+    }
+
+    static func meta(_ v: Video) -> String {
+        var parts: [String] = []
+        if let n = v.viewCount, n > 0 { parts.append(number(n) + " Aufrufe") }
+        if let p = v.published, p > 0 {
+            parts.append(ago(p))
+        } else if let t = v.publishedText, !t.isEmpty {
+            parts.append(t)
+        }
+        return parts.joined(separator: " · ")
+    }
+}

@@ -1,0 +1,309 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 54;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1B000000000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000001 /* AppDelegate.swift */; };
+		A1B000000000000000000002 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000002 /* Settings.swift */; };
+		A1B000000000000000000003 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000003 /* Theme.swift */; };
+		A1B000000000000000000004 /* Icons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000004 /* Icons.swift */; };
+		A1B000000000000000000005 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000005 /* Models.swift */; };
+		A1B000000000000000000006 /* Invidious.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000006 /* Invidious.swift */; };
+		A1B000000000000000000007 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000007 /* Store.swift */; };
+		A1B000000000000000000008 /* ImageLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000008 /* ImageLoader.swift */; };
+		A1B000000000000000000009 /* Fmt.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000009 /* Fmt.swift */; };
+		A1B000000000000000000010 /* PlayerManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000010 /* PlayerManager.swift */; };
+		A1B000000000000000000011 /* Cells.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000011 /* Cells.swift */; };
+		A1B000000000000000000012 /* VideoListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000012 /* VideoListViewController.swift */; };
+		A1B000000000000000000013 /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000013 /* HomeViewController.swift */; };
+		A1B000000000000000000014 /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000014 /* SearchViewController.swift */; };
+		A1B000000000000000000015 /* SubscriptionsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000015 /* SubscriptionsViewController.swift */; };
+		A1B000000000000000000016 /* LibraryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000016 /* LibraryViewController.swift */; };
+		A1B000000000000000000017 /* ChannelViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000017 /* ChannelViewController.swift */; };
+		A1B000000000000000000018 /* PlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000018 /* PlayerViewController.swift */; };
+		A1B000000000000000000019 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000019 /* SettingsViewController.swift */; };
+		A1B000000000000000000050 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000050 /* LaunchScreen.storyboard */; };
+		A1B000000000000000000051 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000051 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A1F000000000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		A1F000000000000000000002 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		A1F000000000000000000003 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		A1F000000000000000000004 /* Icons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Icons.swift; sourceTree = "<group>"; };
+		A1F000000000000000000005 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		A1F000000000000000000006 /* Invidious.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Invidious.swift; sourceTree = "<group>"; };
+		A1F000000000000000000007 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
+		A1F000000000000000000008 /* ImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLoader.swift; sourceTree = "<group>"; };
+		A1F000000000000000000009 /* Fmt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fmt.swift; sourceTree = "<group>"; };
+		A1F000000000000000000010 /* PlayerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerManager.swift; sourceTree = "<group>"; };
+		A1F000000000000000000011 /* Cells.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cells.swift; sourceTree = "<group>"; };
+		A1F000000000000000000012 /* VideoListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoListViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000013 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000014 /* SearchViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000015 /* SubscriptionsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionsViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000016 /* LibraryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000017 /* ChannelViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000018 /* PlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000019 /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000050 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+		A1F000000000000000000051 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A1F000000000000000000060 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A1F000000000000000000070 /* Youto12.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Youto12.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A1E000000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A1C000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A1C000000000000000000002 /* Youto12 */,
+				A1C000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A1C000000000000000000002 /* Youto12 */ = {
+			isa = PBXGroup;
+			children = (
+				A1F000000000000000000001 /* AppDelegate.swift */,
+				A1F000000000000000000002 /* Settings.swift */,
+				A1F000000000000000000003 /* Theme.swift */,
+				A1F000000000000000000004 /* Icons.swift */,
+				A1F000000000000000000005 /* Models.swift */,
+				A1F000000000000000000006 /* Invidious.swift */,
+				A1F000000000000000000007 /* Store.swift */,
+				A1F000000000000000000008 /* ImageLoader.swift */,
+				A1F000000000000000000009 /* Fmt.swift */,
+				A1F000000000000000000010 /* PlayerManager.swift */,
+				A1F000000000000000000011 /* Cells.swift */,
+				A1F000000000000000000012 /* VideoListViewController.swift */,
+				A1F000000000000000000013 /* HomeViewController.swift */,
+				A1F000000000000000000014 /* SearchViewController.swift */,
+				A1F000000000000000000015 /* SubscriptionsViewController.swift */,
+				A1F000000000000000000016 /* LibraryViewController.swift */,
+				A1F000000000000000000017 /* ChannelViewController.swift */,
+				A1F000000000000000000018 /* PlayerViewController.swift */,
+				A1F000000000000000000019 /* SettingsViewController.swift */,
+				A1F000000000000000000050 /* LaunchScreen.storyboard */,
+				A1F000000000000000000051 /* Assets.xcassets */,
+				A1F000000000000000000060 /* Info.plist */,
+			);
+			path = Youto12;
+			sourceTree = "<group>";
+		};
+		A1C000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A1F000000000000000000070 /* Youto12.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A1D000000000000000000002 /* Youto12 */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1E000000000000000000011 /* Build configuration list for PBXNativeTarget "Youto12" */;
+			buildPhases = (
+				A1E000000000000000000001 /* Sources */,
+				A1E000000000000000000003 /* Frameworks */,
+				A1E000000000000000000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Youto12;
+			productName = Youto12;
+			productReference = A1F000000000000000000070 /* Youto12.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A1D000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					A1D000000000000000000002 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = A1E000000000000000000010 /* Build configuration list for PBXProject "Youto12" */;
+			compatibilityVersion = "Xcode 12.0";
+			developmentRegion = de;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				de,
+				Base,
+			);
+			mainGroup = A1C000000000000000000001;
+			productRefGroup = A1C000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1D000000000000000000002 /* Youto12 */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A1E000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B000000000000000000050 /* LaunchScreen.storyboard in Resources */,
+				A1B000000000000000000051 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A1E000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B000000000000000000001 /* AppDelegate.swift in Sources */,
+				A1B000000000000000000002 /* Settings.swift in Sources */,
+				A1B000000000000000000003 /* Theme.swift in Sources */,
+				A1B000000000000000000004 /* Icons.swift in Sources */,
+				A1B000000000000000000005 /* Models.swift in Sources */,
+				A1B000000000000000000006 /* Invidious.swift in Sources */,
+				A1B000000000000000000007 /* Store.swift in Sources */,
+				A1B000000000000000000008 /* ImageLoader.swift in Sources */,
+				A1B000000000000000000009 /* Fmt.swift in Sources */,
+				A1B000000000000000000010 /* PlayerManager.swift in Sources */,
+				A1B000000000000000000011 /* Cells.swift in Sources */,
+				A1B000000000000000000012 /* VideoListViewController.swift in Sources */,
+				A1B000000000000000000013 /* HomeViewController.swift in Sources */,
+				A1B000000000000000000014 /* SearchViewController.swift in Sources */,
+				A1B000000000000000000015 /* SubscriptionsViewController.swift in Sources */,
+				A1B000000000000000000016 /* LibraryViewController.swift in Sources */,
+				A1B000000000000000000017 /* ChannelViewController.swift in Sources */,
+				A1B000000000000000000018 /* PlayerViewController.swift in Sources */,
+				A1B000000000000000000019 /* SettingsViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A1E000000000000000000020 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_BITCODE = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A1E000000000000000000021 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_BITCODE = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A1E000000000000000000022 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Youto12/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.youto12.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A1E000000000000000000023 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Youto12/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.youto12.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A1E000000000000000000010 /* Build configuration list for PBXProject "Youto12" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1E000000000000000000020 /* Debug */,
+				A1E000000000000000000021 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1E000000000000000000011 /* Build configuration list for PBXNativeTarget "Youto12" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1E000000000000000000022 /* Debug */,
+				A1E000000000000000000023 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A1D000000000000000000001 /* Project object */;
+}
