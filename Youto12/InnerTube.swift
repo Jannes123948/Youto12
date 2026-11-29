@@ -333,6 +333,7 @@ final class InnerTube {
     private static let webVersion = "2.20251120.01.00"
     private static let iosVersion = "20.10.4"
     private static let vrVersion = "1.62.27"
+    private static let androidVersion = "20.10.38"
 
     private let session: URLSession
     private var rssCache: [String: (Date, [Video])] = [:]
@@ -373,6 +374,15 @@ final class InnerTube {
                       headers: ["User-Agent": "com.google.android.apps.youtube.vr.oculus/\(InnerTube.vrVersion) (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                                 "X-Youtube-Client-Name": "28",
                                 "X-Youtube-Client-Version": InnerTube.vrVersion])
+    }
+
+    private var android: Client {
+        return Client(context: ["clientName": "ANDROID", "clientVersion": InnerTube.androidVersion,
+                                "androidSdkVersion": 34, "osName": "Android", "osVersion": "14",
+                                "hl": "de", "gl": Settings.region],
+                      headers: ["User-Agent": "com.google.android.youtube/\(InnerTube.androidVersion) (Linux; U; Android 14) gzip",
+                                "X-Youtube-Client-Name": "3",
+                                "X-Youtube-Client-Version": InnerTube.androidVersion])
     }
 
     /// Ruft `done` auf einem Hintergrund-Thread auf (Parsen nicht im Main-Thread).
@@ -734,6 +744,50 @@ final class InnerTube {
                 return
             }
             self.iosPlayer(id, body, source: .auto, vr: vr, vrReason: reason, done: finish)
+        }
+    }
+
+    /// Further attempts when a stream does not start (Shorts: Android-VR refuses them, iOS streams may be blocked).
+    /// Step 1: Android client, own HLS from DASH. Step 2: Android client, MP4 360p (itag 18). Beyond that: failure.
+    func playerAlternative(_ id: String, step: Int, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        let finish: (Result<VideoDetails, Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
+        guard step == 1 || step == 2 else {
+            finish(.failure(APIError.message("Keine weitere Stream-Quelle.")))
+            return
+        }
+        let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
+        post("player", android, body) { r in
+            var reason = "keine Streams."
+            switch r {
+            case .success(let j):
+                if let why = InnerTube.unplayableReason(j) {
+                    reason = why
+                } else if var d = InnerTube.parsePlayer(j, id: id) {
+                    d.hlsURL = nil
+                    if step == 2 {
+                        d.dash = []
+                        if d.muxedURL != nil {
+                            d.sourceName = "MP4 360p (Android-Client)"
+                            finish(.success(d))
+                            return
+                        }
+                    } else if !d.dash.isEmpty {
+                        DashHLS.build(d.dash, session: self.session) { master in
+                            if let m = master {
+                                d.master = m
+                                d.sourceName = "Eigenes HLS (Android-Client)"
+                                finish(.success(d))
+                            } else {
+                                finish(.failure(APIError.message("Android: Spuren konnten nicht gelesen werden.")))
+                            }
+                        }
+                        return
+                    }
+                }
+            case .failure(let e):
+                reason = e.localizedDescription
+            }
+            finish(.failure(APIError.message("Android: " + reason)))
         }
     }
 

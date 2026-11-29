@@ -202,6 +202,10 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private var isVisible = false
     private var lastSize = CGSize.zero
     private var endObserver: NSObjectProtocol?
+    private var watchdog: DispatchWorkItem?
+    private var statusObservation: NSKeyValueObservation?
+    private var playingObservation: NSKeyValueObservation?
+    private var attemptLog: [String] = []
 
     init() {
         mode = .feed
@@ -251,6 +255,16 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         collection.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(togglePause)))
 
         player.actionAtItemEnd = .none
+        // Spinner bis das Bild wirklich läuft
+        playingObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+            guard p.timeControlStatus == .playing else { return }
+            DispatchQueue.main.async {
+                guard let self = self, self.current >= 0 else { return }
+                let cell = self.visibleCell(self.current)
+                cell?.setLoading(false)
+                cell?.showMessage(nil)
+            }
+        }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil,
                                                              queue: .main) { [weak self] n in
             guard let self = self, let item = n.object as? AVPlayerItem, item == self.player.currentItem else { return }
@@ -467,16 +481,23 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             c.setPaused(false)
         }
         visibleCell(i)?.setLoading(true)
+        attemptLog = []
+        load(i, gen: gen, step: 0)
+        if mode == .feed && i >= items.count - 4 { loadFeed(reset: false) }
+    }
+
+    /// Step 0: normal path (Android-VR → iOS); steps 1/2: Android client (own HLS, then MP4 360p).
+    private func load(_ i: Int, gen: Int, step: Int) {
+        guard i < items.count else { return }
         let v = items[i]
-        InnerTube.shared.player(v.videoId) { [weak self] r in
-            guard let self = self, gen == self.generation else { return }
+        let handler: (Result<VideoDetails, Error>) -> Void = { [weak self] r in
+            guard let self = self, gen == self.generation, i < self.items.count else { return }
             let cell = self.visibleCell(i)
-            cell?.setLoading(false)
             switch r {
             case .success(let d):
                 let opts = Streams.options(for: d)
                 guard let o = opts.first(where: { !$0.audioOnly }) ?? opts.first else {
-                    cell?.showMessage("Keine abspielbaren Streams gefunden.")
+                    self.tryNext(i, gen: gen, step: step, why: "\(d.sourceName): keine abspielbaren Streams")
                     return
                 }
                 let (item, hlsLoader) = Streams.makeItem(o, d)
@@ -485,19 +506,65 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
                 cell?.setFill(d.master?.isPortrait ?? (v.isShort == true))
                 cell?.playerLayer.player = self.player
                 if self.isVisible { self.player.play() }
-                var h = v
+                var h = self.items[i]
                 if h.author == nil { h.author = d.video.author }
                 if h.authorId == nil { h.authorId = d.video.authorId }
                 if h.title.isEmpty { h.title = d.video.title }
                 h.isShort = true
                 self.items[i] = h
                 cell?.configure(h, favorite: Store.shared.isFavorite(h.videoId))
-                Store.shared.addHistory(h)
+                if step == 0 { Store.shared.addHistory(h) }
+                self.watch(item, i: i, gen: gen, step: step, source: d.sourceName)
             case .failure(let e):
-                cell?.showMessage(e.localizedDescription)
+                self.tryNext(i, gen: gen, step: step, why: e.localizedDescription)
             }
         }
-        if mode == .feed && i >= items.count - 4 { loadFeed(reset: false) }
+        if step == 0 {
+            InnerTube.shared.player(v.videoId, done: handler)
+        } else {
+            InnerTube.shared.playerAlternative(v.videoId, step: step, done: handler)
+        }
+    }
+
+    private func tryNext(_ i: Int, gen: Int, step: Int, why: String) {
+        guard gen == generation else { return }
+        attemptLog.append("• " + why)
+        if step < 2 {
+            load(i, gen: gen, step: step + 1)
+            return
+        }
+        let cell = visibleCell(i)
+        cell?.setLoading(false)
+        cell?.showMessage("Dieser Short lässt sich nicht abspielen.\n\n" + attemptLog.joined(separator: "\n"))
+    }
+
+    /// If the item fails or shows no picture after 12 s, the next stream source is tried.
+    private func watch(_ item: AVPlayerItem, i: Int, gen: Int, step: Int, source: String) {
+        watchdog?.cancel()
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] it, _ in
+            guard it.status == .failed else { return }
+            DispatchQueue.main.async {
+                guard let self = self, gen == self.generation, self.player.currentItem === it else { return }
+                self.watchdog?.cancel()
+                self.tryNext(i, gen: gen, step: step, why: source + ": " + (it.error?.localizedDescription ?? "Fehler"))
+            }
+        }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self, gen == self.generation, self.player.currentItem === item else { return }
+            if item.currentTime().seconds > 0.2 { return }
+            // pausiert oder nicht sichtbar: kein Fehler, später erneut prüfen
+            if !self.isVisible || self.player.rate == 0 {
+                self.watch(item, i: i, gen: gen, step: step, source: source)
+                return
+            }
+            var why = "startet nicht"
+            if let ev = item.errorLog()?.events.last {
+                why = "HTTP \(ev.errorStatusCode) \(ev.errorComment ?? "")"
+            }
+            self.tryNext(i, gen: gen, step: step, why: source + ": " + why)
+        }
+        watchdog = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: w)
     }
 
     @objc private func togglePause() {
