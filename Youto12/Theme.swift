@@ -45,8 +45,16 @@ enum Theme {
 }
 
 extension UIViewController {
-    func openVideo(_ v: Video) {
-        navigationController?.pushViewController(PlayerViewController(video: v), animated: true)
+    /// Shorts open in the vertical Shorts player (with all shorts in the list), everything else in the normal player.
+    func openVideo(_ v: Video, in list: [Video]? = nil) {
+        if v.isShort == true {
+            var shorts = (list ?? [v]).filter { $0.isShort == true }
+            if shorts.isEmpty { shorts = [v] }
+            let start = shorts.firstIndex(where: { $0.videoId == v.videoId }) ?? 0
+            navigationController?.pushViewController(ShortsViewController(videos: shorts, start: start), animated: true)
+        } else {
+            navigationController?.pushViewController(PlayerViewController(video: v), animated: true)
+        }
     }
 
     func openChannel(id: String, name: String) {

@@ -35,7 +35,7 @@ enum Fmt {
 
     static func meta(_ v: Video) -> String {
         var parts: [String] = []
-        if let n = v.viewCount, n > 0 { parts.append(number(n) + " Aufrufe") }
+        if let t = v.viewText, !t.isEmpty { parts.append(t) }
         if let p = v.published, p > 0 {
             parts.append(ago(p))
         } else if let t = v.publishedText, !t.isEmpty {

@@ -1,0 +1,525 @@
+import UIKit
+import AVFoundation
+
+// MARK: - Zelle
+
+final class ShortCell: UICollectionViewCell {
+    static let reuse = "ShortCell"
+
+    let playerLayer = AVPlayerLayer()
+    private let thumb = RemoteImageView()
+    private let gradient = CAGradientLayer()
+    private let titleLabel = UILabel()
+    private let authorLabel = UILabel()
+    private let favButton = UIButton(type: .system)
+    private let channelButton = UIButton(type: .system)
+    private let shareButton = UIButton(type: .system)
+    private let spinner = UIActivityIndicatorView(style: .whiteLarge)
+    private let messageLabel = UILabel()
+    private let pausedLabel = UILabel()
+
+    var onFavorite: (() -> Void)?
+    var onChannel: (() -> Void)?
+    var onShare: ((UIView) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = .black
+        contentView.clipsToBounds = true
+
+        thumb.contentMode = .scaleAspectFit
+        thumb.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(thumb)
+
+        playerLayer.videoGravity = .resizeAspect
+        contentView.layer.addSublayer(playerLayer)
+
+        gradient.colors = [UIColor.clear.cgColor, UIColor(white: 0, alpha: 0.75).cgColor]
+        contentView.layer.addSublayer(gradient)
+
+        titleLabel.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.textColor = .white
+        titleLabel.numberOfLines = 3
+        authorLabel.font = UIFont.systemFont(ofSize: 13, weight: .regular)
+        authorLabel.textColor = UIColor(white: 0.85, alpha: 1)
+        authorLabel.numberOfLines = 1
+        for l in [titleLabel, authorLabel] {
+            l.shadowColor = UIColor(white: 0, alpha: 0.6)
+            l.shadowOffset = CGSize(width: 0, height: 1)
+        }
+
+        for b in [favButton, channelButton, shareButton] {
+            b.setTitleColor(.white, for: .normal)
+            b.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+            b.titleLabel?.numberOfLines = 2
+            b.titleLabel?.textAlignment = .center
+            b.backgroundColor = UIColor(white: 0.15, alpha: 0.7)
+            b.layer.cornerRadius = 26
+            b.widthAnchor.constraint(equalToConstant: 52).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        }
+        channelButton.setTitle("Kanal", for: .normal)
+        channelButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        shareButton.setTitle("Teilen", for: .normal)
+        shareButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        favButton.addTarget(self, action: #selector(favTapped), for: .touchUpInside)
+        channelButton.addTarget(self, action: #selector(channelTapped), for: .touchUpInside)
+        shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
+
+        let buttons = UIStackView(arrangedSubviews: [favButton, channelButton, shareButton])
+        buttons.axis = .vertical
+        buttons.spacing = 14
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(buttons)
+
+        let texts = UIStackView(arrangedSubviews: [authorLabel, titleLabel])
+        texts.axis = .vertical
+        texts.spacing = 4
+        texts.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(texts)
+
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.hidesWhenStopped = true
+        contentView.addSubview(spinner)
+
+        messageLabel.textColor = .white
+        messageLabel.font = UIFont.systemFont(ofSize: 15)
+        messageLabel.numberOfLines = 0
+        messageLabel.textAlignment = .center
+        messageLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(messageLabel)
+
+        pausedLabel.text = "▶︎"
+        pausedLabel.font = UIFont.systemFont(ofSize: 60)
+        pausedLabel.textColor = UIColor(white: 1, alpha: 0.8)
+        pausedLabel.isHidden = true
+        pausedLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(pausedLabel)
+
+        NSLayoutConstraint.activate([
+            thumb.topAnchor.constraint(equalTo: contentView.topAnchor),
+            thumb.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            thumb.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            thumb.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            buttons.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            buttons.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -24),
+            texts.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            texts.trailingAnchor.constraint(equalTo: buttons.leadingAnchor, constant: -12),
+            texts.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
+            spinner.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            messageLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 30),
+            messageLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -30),
+            messageLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            pausedLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            pausedLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
+        ])
+    }
+
+    required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        playerLayer.frame = contentView.bounds
+        let h = contentView.bounds.height * 0.4
+        gradient.frame = CGRect(x: 0, y: contentView.bounds.height - h, width: contentView.bounds.width, height: h)
+        CATransaction.commit()
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        playerLayer.player = nil
+        setLoading(false)
+        showMessage(nil)
+        setPaused(false)
+    }
+
+    func configure(_ v: Video, favorite: Bool) {
+        thumb.setURL(v.largeThumbnailURL)
+        titleLabel.text = v.title
+        var meta: [String] = []
+        if let a = v.author, !a.isEmpty { meta.append(a) }
+        if let t = v.viewText, !t.isEmpty { meta.append(t) }
+        authorLabel.text = meta.joined(separator: " · ")
+        favButton.setTitle(favorite ? "♥" : "♡", for: .normal)
+        favButton.titleLabel?.font = UIFont.systemFont(ofSize: 24)
+        channelButton.isHidden = v.authorId == nil
+    }
+
+    func setLoading(_ on: Bool) {
+        if on { spinner.startAnimating() } else { spinner.stopAnimating() }
+    }
+
+    func showMessage(_ text: String?) {
+        messageLabel.text = text
+        messageLabel.isHidden = text == nil
+    }
+
+    func setPaused(_ paused: Bool) {
+        pausedLabel.isHidden = !paused
+    }
+
+    @objc private func favTapped() { onFavorite?() }
+    @objc private func channelTapped() { onChannel?() }
+    @objc private func shareTapped() { onShare?(shareButton) }
+}
+
+// MARK: - Shorts-Player
+
+/// Vertical Shorts player. As a tab: "Discover" (shorts search across topics) and "Subscriptions" (shorts from your subscribed channels).
+/// Opened from a list: plays exactly those shorts.
+final class ShortsViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+    private enum Mode { case feed, fixed }
+
+    private static let topics = ["shorts", "lustig", "tiere", "musik", "gaming", "fußball", "kochen", "comedy",
+                                 "lifehacks", "autos", "kunst", "tanzen"]
+
+    private let mode: Mode
+    private let seg = UISegmentedControl(items: ["Entdecken", "Abos"])
+    private let layout = UICollectionViewFlowLayout()
+    private var collection: UICollectionView!
+    private var items: [Video] = []
+    private var startIndex = 0
+    private let player = AVPlayer()
+    private var loader: HLSLoader?
+    private var current = -1
+    private var generation = 0
+    private var feedGeneration = 0
+    private var topicIndex = 0
+    private var continuations: [String: String] = [:]
+    private var loadingMore = false
+    private var isVisible = false
+    private var lastSize = CGSize.zero
+    private var endObserver: NSObjectProtocol?
+
+    init() {
+        mode = .feed
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    init(videos: [Video], start: Int) {
+        mode = .fixed
+        super.init(nibName: nil, bundle: nil)
+        items = videos
+        startIndex = start
+        hidesBottomBarWhenPushed = true
+        title = "Shorts"
+    }
+
+    required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        if let o = endObserver { NotificationCenter.default.removeObserver(o) }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        navigationItem.largeTitleDisplayMode = .never
+
+        layout.scrollDirection = .vertical
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collection.backgroundColor = .black
+        collection.isPagingEnabled = true
+        collection.showsVerticalScrollIndicator = false
+        collection.contentInsetAdjustmentBehavior = .never
+        collection.dataSource = self
+        collection.delegate = self
+        collection.register(ShortCell.self, forCellWithReuseIdentifier: ShortCell.reuse)
+        collection.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(collection)
+        let guide = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            collection.topAnchor.constraint(equalTo: guide.topAnchor),
+            collection.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+            collection.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collection.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        collection.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(togglePause)))
+
+        player.actionAtItemEnd = .none
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil,
+                                                             queue: .main) { [weak self] n in
+            guard let self = self, let item = n.object as? AVPlayerItem, item == self.player.currentItem else { return }
+            self.player.seek(to: .zero)
+            if self.isVisible { self.player.play() }
+        }
+
+        if mode == .feed {
+            seg.selectedSegmentIndex = 0
+            seg.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
+            navigationItem.titleView = seg
+            loadFeed(reset: true)
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if collection.bounds.size != lastSize {
+            lastSize = collection.bounds.size
+            layout.invalidateLayout()
+            if current >= 0 && current < items.count {
+                collection.layoutIfNeeded()
+                collection.scrollToItem(at: IndexPath(item: current, section: 0), at: .top, animated: false)
+            }
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        isVisible = true
+        PlayerManager.shared.player.pause()
+        if mode == .fixed && current < 0 && !items.isEmpty {
+            collection.layoutIfNeeded()
+            let i = min(startIndex, items.count - 1)
+            collection.scrollToItem(at: IndexPath(item: i, section: 0), at: .top, animated: false)
+            activate(i)
+        } else if current >= 0 && player.currentItem != nil {
+            player.play()
+            visibleCell(current)?.setPaused(false)
+        } else if current < 0 && !items.isEmpty {
+            activate(0)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        isVisible = false
+        player.pause()
+        if isMovingFromParent {
+            player.replaceCurrentItem(with: nil)
+            loader = nil
+        }
+    }
+
+    // MARK: Laden
+
+    @objc private func segmentChanged() {
+        loadFeed(reset: true)
+    }
+
+    private func showMessage(_ text: String?, loading: Bool) {
+        if text == nil && !loading {
+            collection.backgroundView = nil
+        } else {
+            collection.backgroundView = MessageView(message: text, loading: loading)
+        }
+    }
+
+    private func loadFeed(reset: Bool) {
+        guard mode == .feed else { return }
+        if !reset && (loadingMore || seg.selectedSegmentIndex == 1) { return }
+        if reset {
+            feedGeneration += 1
+            generation += 1
+            items = []
+            current = -1
+            continuations = [:]
+            player.replaceCurrentItem(with: nil)
+            loader = nil
+            collection.reloadData()
+            showMessage(nil, loading: true)
+        }
+        let fg = feedGeneration
+        loadingMore = true
+        let finish: (Result<[Video], Error>) -> Void = { [weak self] r in
+            guard let self = self, fg == self.feedGeneration else { return }
+            self.loadingMore = false
+            switch r {
+            case .success(let new):
+                let known = Set(self.items.map { $0.videoId })
+                let add = new.filter { !known.contains($0.videoId) }
+                let wasEmpty = self.items.isEmpty
+                self.items += add
+                self.collection.reloadData()
+                if self.items.isEmpty {
+                    let subs = self.seg.selectedSegmentIndex == 1
+                    self.showMessage(subs
+                        ? (Store.shared.subscriptions.isEmpty
+                            ? "Noch keine Abos. Abonniere Kanäle, dann erscheinen hier ihre Shorts."
+                            : "Deine Abos haben in letzter Zeit keine Shorts hochgeladen.")
+                        : "Keine Shorts gefunden.", loading: false)
+                } else {
+                    self.showMessage(nil, loading: false)
+                }
+                if wasEmpty && !self.items.isEmpty {
+                    self.collection.setContentOffset(.zero, animated: false)
+                    self.activate(0)
+                }
+            case .failure(let e):
+                if self.items.isEmpty {
+                    self.showMessage("Fehler: \(e.localizedDescription)\n\nOben erneut auf den Reiter tippen.", loading: false)
+                }
+            }
+        }
+        if seg.selectedSegmentIndex == 1 {
+            subscriptionShorts(finish)
+        } else {
+            discover(finish)
+        }
+    }
+
+    private func discover(_ finish: @escaping (Result<[Video], Error>) -> Void) {
+        let topic = ShortsViewController.topics[topicIndex % ShortsViewController.topics.count]
+        topicIndex += 1
+        InnerTube.shared.search(topic, kind: .shorts, continuation: continuations[topic]) { [weak self] r in
+            switch r {
+            case .success(let page):
+                self?.continuations[topic] = page.continuation
+                finish(.success(page.videos.shuffled()))
+            case .failure(let e):
+                finish(.failure(e))
+            }
+        }
+    }
+
+    private func subscriptionShorts(_ finish: @escaping (Result<[Video], Error>) -> Void) {
+        let subs = Store.shared.subscriptions
+        if subs.isEmpty {
+            finish(.success([]))
+            return
+        }
+        let group = DispatchGroup()
+        var all: [Video] = []
+        var lastError: Error?
+        for s in subs {
+            group.enter()
+            InnerTube.shared.feed(s.authorId) { r in
+                switch r {
+                case .success(let list):
+                    all += list.filter { $0.isShort == true }
+                case .failure(let e):
+                    lastError = e
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            if all.isEmpty, let e = lastError {
+                finish(.failure(e))
+            } else {
+                finish(.success(all.sorted { ($0.published ?? 0) > ($1.published ?? 0) }))
+            }
+        }
+    }
+
+    // MARK: Abspielen
+
+    private func visibleCell(_ i: Int) -> ShortCell? {
+        return collection.cellForItem(at: IndexPath(item: i, section: 0)) as? ShortCell
+    }
+
+    private func activate(_ i: Int) {
+        guard i >= 0, i < items.count, i != current else { return }
+        current = i
+        generation += 1
+        let gen = generation
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        loader = nil
+        for case let c as ShortCell in collection.visibleCells {
+            c.playerLayer.player = nil
+            c.setPaused(false)
+        }
+        visibleCell(i)?.setLoading(true)
+        let v = items[i]
+        InnerTube.shared.player(v.videoId) { [weak self] r in
+            guard let self = self, gen == self.generation else { return }
+            let cell = self.visibleCell(i)
+            cell?.setLoading(false)
+            switch r {
+            case .success(let d):
+                let opts = Streams.options(for: d)
+                guard let o = opts.first(where: { !$0.audioOnly }) ?? opts.first else {
+                    cell?.showMessage("Keine abspielbaren Streams gefunden.")
+                    return
+                }
+                let (item, hlsLoader) = Streams.makeItem(o, d)
+                self.loader = hlsLoader
+                self.player.replaceCurrentItem(with: item)
+                cell?.playerLayer.player = self.player
+                if self.isVisible { self.player.play() }
+                var h = v
+                if h.author == nil { h.author = d.video.author }
+                if h.authorId == nil { h.authorId = d.video.authorId }
+                if h.title.isEmpty { h.title = d.video.title }
+                h.isShort = true
+                self.items[i] = h
+                cell?.configure(h, favorite: Store.shared.isFavorite(h.videoId))
+                Store.shared.addHistory(h)
+            case .failure(let e):
+                cell?.showMessage(e.localizedDescription)
+            }
+        }
+        if mode == .feed && i >= items.count - 4 { loadFeed(reset: false) }
+    }
+
+    @objc private func togglePause() {
+        guard current >= 0, player.currentItem != nil else { return }
+        let cell = visibleCell(current)
+        if player.rate > 0 {
+            player.pause()
+            cell?.setPaused(true)
+        } else {
+            player.play()
+            cell?.setPaused(false)
+        }
+    }
+
+    private func pageIndex() -> Int {
+        let h = max(1, collection.bounds.height)
+        return Int((collection.contentOffset.y / h).rounded())
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        activate(pageIndex())
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        activate(pageIndex())
+    }
+
+    // MARK: Collection
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        return items.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
+                        sizeForItemAt indexPath: IndexPath) -> CGSize {
+        return collectionView.bounds.size
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ShortCell.reuse, for: indexPath) as! ShortCell
+        let v = items[indexPath.item]
+        cell.configure(v, favorite: Store.shared.isFavorite(v.videoId))
+        if indexPath.item == current && player.currentItem != nil {
+            cell.playerLayer.player = player
+        }
+        cell.onFavorite = { [weak self, weak cell] in
+            guard let self = self, indexPath.item < self.items.count else { return }
+            let item = self.items[indexPath.item]
+            Store.shared.toggleFavorite(item)
+            cell?.configure(item, favorite: Store.shared.isFavorite(item.videoId))
+        }
+        cell.onChannel = { [weak self] in
+            guard let self = self, indexPath.item < self.items.count, let id = self.items[indexPath.item].authorId else { return }
+            self.openChannel(id: id, name: self.items[indexPath.item].author ?? "")
+        }
+        cell.onShare = { [weak self] src in
+            guard let self = self, indexPath.item < self.items.count, let url = self.items[indexPath.item].shareURL else { return }
+            let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            if let pop = vc.popoverPresentationController {
+                pop.sourceView = src
+                pop.sourceRect = src.bounds
+            }
+            self.present(vc, animated: true, completion: nil)
+        }
+        return cell
+    }
+}

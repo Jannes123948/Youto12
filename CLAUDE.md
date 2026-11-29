@@ -1,22 +1,32 @@
 # CLAUDE.md – Youto12
 
-YouTube-Client für **iOS 12+** (UIKit, Swift 5). Datenquelle: **Invidious-API** (Instanz in der App einstellbar).
+YouTube-Client für **iOS 12+** (UIKit, Swift 5). Datenquelle: **InnerTube** (YouTube-interne API, direkt vom Gerät).
 Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 
 - Repo (privat): https://github.com/Jannes123948/Youto12
-- Releases: `v0.0.1` (aktuell), jeweils mit unsignierter `Youto12.ipa`
+- Releases: `v0.0.1` (Invidious), `v0.0.2` (aktuell, InnerTube + Shorts), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
 - Git-Identität im Repo: `user.name = Jannes123948`, E-Mail = GitHub-**noreply**-Adresse (niemals die private Mail).
 - Commit-Nachrichten über Datei (`git commit -F`), weil PowerShell 5.1 Anführungszeichen zerlegt.
 
-## Plan Datenquelle
+## Datenquelle (InnerTube, `InnerTube.swift`)
 
-1. **Invidious** (jetzt umgesetzt). Der Nutzer testet zuerst.
-2. Wenn Invidious nicht gut läuft: **InnerTube direkt** (YouTube-interne API, z. B. iOS-Client mit `hlsManifestUrl`,
-   damit wären auch höhere Qualitäten über HLS möglich). Die Schnittstelle dafür ist `Invidious.swift` plus `Streams`
-   in `PlayerManager.swift`. Ein zweiter Client sollte dieselben Modelle (`Video`, `VideoDetails`, `ChannelInfo`) liefern.
+Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (HTTP 403, Stand 11/2026). Deshalb jetzt direkt:
+- **WEB-Client** (`clientVersion 2.20251120.01.00`) für `search`, `browse` (Kanal-Tabs), `next` (ähnliche Videos, Kanal-Avatar).
+  Antworten generisch parsen (`Parser.items`): `videoRenderer`, `lockupViewModel` (neues Layout), `shortsLockupViewModel`,
+  `reelItemRenderer`, `channelRenderer`, `continuationItemRenderer` → Token.
+- **Player:** **IOS-Client** (20.10.4) liefert `hlsManifestUrl` ohne Signatur/PO-Token (getestet). Fallback **ANDROID_VR**
+  (1.62.27) mit MP4 itag 18 + Audio itag 140. Stream-URLs sind an die IP des Geräts gebunden, deshalb holt das Gerät sie selbst.
+- **HLS** (`HLS.swift`): Master enthält avc1 **und** VP9. iOS 12 kann kein VP9, deshalb filtert `HLSMaster` auf avc1.
+  Feste Qualität = Master mit nur dieser Auflösung, ausgeliefert über `HLSLoader` (AVAssetResourceLoader, Schema `youto12hls`).
+- **Abo-Feed:** RSS `feeds/videos.xml?channel_id=` (genaues Datum, Shorts erkennbar an `/shorts/`-Link), 10 Minuten Cache.
+- Suchparameter: Videos `EgIQAQ%3D%3D`, Shorts `EgIQCQ%3D%3D`, Kanäle `EgIQAg%3D%3D`, beliebt/Woche `CAMSBAgDEAE=`;
+  Kanal-Tabs: Videos `EgZ2aWRlb3PyBgQKAjoA`, Shorts `EgZzaG9ydHPyBgUKA5oBAA%3D%3D`.
+- Startseite ohne Login und `FEtrending` liefern nichts bzw. HTTP 400. Deshalb „Für dich“ = ähnliche Videos zu den
+  letzten 4 Verlaufseinträgen, Kategorien = Suche „beliebt diese Woche“.
+- Bricht etwas: zuerst die Client-Versionen erhöhen und die Renderer-Namen prüfen (mit Python gegen die API testen).
 
 ## Harte Einschränkungen (iOS 12)
 
@@ -40,16 +50,18 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 
 | Datei | Inhalt |
 |---|---|
-| `AppDelegate.swift` | Audio-Session `.playback`, `MainTabBarController` (Start, Suche, Abos, Mediathek, Einstellungen) |
-| `Settings.swift` | UserDefaults: Instanz, Proxy (`local=true`), Region, Qualität, Hintergrund, Verlauf; Notifications |
-| `Models.swift` | Tolerantes Decoding (`Lossy`, `flexInt`), `Video`, `VideoDetails`, `ChannelInfo`, `SearchItem`, `Format` |
-| `Invidious.swift` | API-Client: trending, popular, search, videos, channels, channel videos (continuation), Test, öffentliche Instanzen |
+| `AppDelegate.swift` | Audio-Session `.playback`, `MainTabBarController` (Start, Shorts, Suche, Abos, Mediathek) |
+| `Settings.swift` | UserDefaults: Region (`gl`), Qualität, Hintergrund, Verlauf; Notifications |
+| `Models.swift` | `Video` (Codable, mit `isShort`), `VideoDetails`, `ChannelInfo`, `VideoPage`, `SearchPage` |
+| `InnerTube.swift` | JSON-Helfer `J`, `Parser`, `RSSParser`, Client (search, channel, feed, popular, forYou, next, player, videoDetails) |
+| `HLS.swift` | `HLSMaster` (avc1-Filter, Qualitäten), `HLSLoader` |
+| `ShortsViewController.swift` | Vertikaler Shorts-Player (Tab: Entdecken/Abos; aus Listen: feste Liste), eigener AVPlayer mit Schleife |
 | `Store.swift` | Lokale Abos, Verlauf (+ Position zum Weiterschauen), Favoriten, Suchverlauf |
-| `PlayerManager.swift` | `Streams` (Auswahl muxed formatStreams / Nur Audio / HLS live) und ein gemeinsamer `AVPlayer` mit Sperrbildschirm-Steuerung |
+| `PlayerManager.swift` | `Streams` (HLS Auto/fest, MP4, Nur Audio; `makeItem`) und ein gemeinsamer `AVPlayer` mit Sperrbildschirm-Steuerung |
 | `PlayerViewController.swift` | `AVPlayerViewController` eingebettet, Info-Zelle, ähnliche Videos; Hintergrund: Player beim Wechsel in den Hintergrund vom Layer trennen |
 | `VideoListViewController.swift` | Basis für Listen (Laden, Paging, Pull-to-Refresh, Swipe-Aktionen) |
 | `Home/Search/Subscriptions/Library/ChannelViewController.swift` | Tabs bzw. Kanalseite |
-| `SettingsViewController.swift` | Einstellungen + `InstancePickerViewController` |
+| `SettingsViewController.swift` | Einstellungen (erreichbar über ⚙ in der Mediathek) |
 | `Cells.swift` | `VideoCell`, `ChannelCell`, `ChannelHeaderView`, `VideoInfoCell`, `MessageView` |
 
 ## Verlauf
@@ -57,3 +69,5 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 - **0.0.1**: Erste Version mit Invidious: Start (Trends/Musik/Gaming/Beliebt), Suche (Videos/Kanäle), Player mit
   Qualitätswahl/Nur Audio/Weiterschauen, Hintergrund-Audio, Bild-in-Bild (iPad), lokale Abos und Feed, Verlauf, Favoriten,
   Instanz-Auswahl und -Test.
+- **0.0.2**: Umstieg auf InnerTube (Invidious: HTTP 403). HLS bis 1080p mit Qualitätswahl, Shorts-Tab (Entdecken/Abos),
+  Shorts in Suche und auf Kanalseiten, „Für dich“ aus dem Verlauf, Abo-Feed per RSS, Einstellungen in der Mediathek.

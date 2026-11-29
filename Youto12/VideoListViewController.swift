@@ -39,14 +39,14 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
         refresher.tintColor = .white
         refresher.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
         table.refreshControl = refresher
-        NotificationCenter.default.addObserver(self, selector: #selector(instanceChanged),
-                                               name: .instanceChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(regionChanged),
+                                               name: .regionChanged, object: nil)
         reload()
     }
 
     @objc private func pulledToRefresh() { reload() }
 
-    @objc func instanceChanged() {
+    @objc func regionChanged() {
         videos = []
         table.reloadData()
         reload()
@@ -86,7 +86,7 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
                 self.canLoadMore = false
                 if reset {
                     self.videos = []
-                    self.showMessage("Fehler: \(error.localizedDescription)\n\nZum erneut Laden nach unten ziehen. Hilft das nicht, in den Einstellungen eine andere Invidious-Instanz wählen.", loading: false)
+                    self.showMessage("Fehler: \(error.localizedDescription)\n\nZum erneut Laden nach unten ziehen.", loading: false)
                 }
             }
             self.table.reloadData()
@@ -128,7 +128,7 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        openVideo(videos[indexPath.row])
+        openVideo(videos[indexPath.row], in: videos)
     }
 
     func tableView(_ tableView: UITableView,

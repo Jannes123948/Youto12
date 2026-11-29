@@ -1,30 +1,28 @@
 # Youto12
 
-Ein schlanker YouTube-Client für **iOS 12+** (UIKit, Swift). Ohne Google-Konto und ohne Werbung. Die Daten kommen
-über eine [Invidious](https://invidious.io)-Instanz, die du in der App frei wählen kannst.
+Ein schlanker YouTube-Client für **iOS 12+** (UIKit, Swift). Ohne Google-Konto und ohne Werbung. Er spricht
+YouTube direkt an (interne InnerTube-API), es ist kein Server dazwischen.
 
 <img src="docs/icon.png" width="128" alt="App-Icon">
 
 ## Funktionen
 
-- **Start**: Trends, Musik, Gaming, Beliebt (Region einstellbar)
-- **Suche** nach Videos und Kanälen, mit Suchverlauf und Nachladen beim Scrollen
-- **Wiedergabe** mit dem nativen iOS-Player: Qualitätswahl, „Nur Audio“, Weiterschauen an der letzten Stelle,
-  ähnliche Videos, Beschreibung, Teilen
-- **Hintergrund-Wiedergabe**: Der Ton läuft weiter bei gesperrtem Gerät oder in einer anderen App, mit Steuerung im
-  Sperrbildschirm und Kontrollzentrum (±15 s, Position)
+- **Start**: „Für dich“ (ähnliche Videos zu deinem Verlauf), beliebte Videos der Woche aus Musik, Gaming, News und Sport
+- **Shorts**: vertikal wischen, Endlosschleife, Antippen pausiert. „Entdecken“ zeigt Shorts zu vielen Themen,
+  „Abos“ die Shorts deiner Kanäle
+- **Suche** nach Videos, Shorts und Kanälen, mit Suchverlauf und Nachladen beim Scrollen
+- **Wiedergabe** mit dem nativen iOS-Player über HLS: Auto-Qualität oder fest 144p bis 1080p, „360p (MP4)“,
+  „Nur Audio“, Weiterschauen an der letzten Stelle, ähnliche Videos, Beschreibung, Teilen
+- **Hintergrund-Wiedergabe** mit Steuerung im Sperrbildschirm und Kontrollzentrum (±15 s, Position)
 - **Bild-in-Bild** auf dem iPad
-- **Lokale Abos**: Kanäle abonnieren, Feed „Neueste“ aus allen Abos
-- **Mediathek**: Verlauf (mit Fortschrittsbalken) und Favoriten
+- **Lokale Abos**: Kanäle abonnieren, Feed „Neueste“; Kanalseite mit Videos und Shorts
+- **Mediathek**: Verlauf (mit Fortschrittsbalken) und Favoriten; ⚙ öffnet die Einstellungen
 - Wischgesten in Listen: links für Favorit, rechts für den Kanal
-- **Einstellungen**: Instanz eintragen, aus der öffentlichen Liste wählen und testen, „Über Instanz streamen“ (Proxy),
-  Standard-Qualität, Region, Verlauf
 
 > Hinweise
-> - Öffentliche Invidious-Instanzen fallen gelegentlich aus oder werden von YouTube blockiert. Dann in den
->   Einstellungen eine andere wählen (Liste und Test eingebaut).
-> - Invidious liefert fertige Video+Ton-Streams meist nur in 360p (manchmal 720p).
-> - YouTube hat die Trends-Seite teilweise abgeschafft, dann bleibt „Trends“ eventuell leer.
+> - Ohne Konto gibt es keine personalisierte YouTube-Startseite. „Für dich“ wird deshalb aus deinem Verlauf berechnet.
+> - YouTube hat die Trends abgeschafft. Die Kategorien zeigen die meistgesehenen Videos der Woche.
+> - YouTube ändert seine interne API gelegentlich. Dann braucht die App ein Update.
 
 ## Bauen
 

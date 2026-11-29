@@ -126,15 +126,18 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         errorText = nil
         isLoadingDetails = true
         descExpanded = false
-        audioCover.setURL(URL(string: "https://i.ytimg.com/vi/\(video.videoId)/hqdefault.jpg"))
+        audioCover.setURL(video.largeThumbnailURL)
         table.reloadData()
-        Invidious.shared.video(video.videoId) { [weak self] result in
+        InnerTube.shared.videoDetails(video.videoId) { [weak self] result in
             guard let self = self, gen == self.generation else { return }
             self.isLoadingDetails = false
             switch result {
             case .success(let d):
                 self.details = d
-                self.video = d.video
+                var v = d.video
+                if v.publishedText == nil { v.publishedText = self.video.publishedText }
+                v.isShort = self.video.isShort
+                self.video = v
                 self.startPlayback(d)
             case .failure(let e):
                 self.errorText = e.localizedDescription
@@ -150,7 +153,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             return
         }
         let start = Store.shared.resumePosition(d.video.videoId, length: d.video.lengthSeconds)
-        Store.shared.addHistory(d.video)
+        Store.shared.addHistory(video)
         pm.play(d, options: opts, option: choice, startAt: start)
         updateAudioCover()
     }
@@ -163,7 +166,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         guard Date().timeIntervalSince(lastFailureAlert) > 3, presentedViewController == nil else { return }
         lastFailureAlert = Date()
         let a = UIAlertController(title: "Wiedergabe fehlgeschlagen",
-                                  message: msg + "\n\nTipp: andere Qualität wählen, in den Einstellungen „Über Instanz streamen“ umschalten oder eine andere Instanz nehmen.",
+                                  message: msg + "\n\nTipp: eine andere Qualität wählen, z. B. „360p (MP4)“.",
                                   preferredStyle: .alert)
         if pm.options.count > 1 {
             a.addAction(UIAlertAction(title: "Andere Qualität", style: .default) { [weak self] _ in
@@ -295,7 +298,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             cell.textLabel?.font = UIFont.systemFont(ofSize: 14)
             if let e = errorText {
                 cell.textLabel?.textColor = Theme.accent
-                cell.textLabel?.text = "⚠︎ \(e)\n\nTippen zum erneut Versuchen. Hilft das nicht, in den Einstellungen eine andere Instanz wählen."
+                cell.textLabel?.text = "⚠︎ \(e)\n\nTippen zum erneut Versuchen."
             } else {
                 cell.textLabel?.textColor = Theme.secondary
                 cell.textLabel?.text = "Lädt …"

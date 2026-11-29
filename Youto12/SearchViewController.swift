@@ -3,16 +3,16 @@ import UIKit
 final class SearchViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
     private let table = UITableView(frame: .zero, style: .plain)
     private let searchController = UISearchController(searchResultsController: nil)
-    private let seg = UISegmentedControl(items: ["Videos", "Kanäle"])
+    private let seg = UISegmentedControl(items: ["Videos", "Shorts", "Kanäle"])
     private var query = ""
     private var videos: [Video] = []
     private var channels: [ChannelInfo] = []
-    private var page = 1
+    private var continuation: String?
     private var canLoadMore = false
     private var isLoading = false
     private var generation = 0
 
-    private var channelMode: Bool { return seg.selectedSegmentIndex == 1 }
+    private var channelMode: Bool { return seg.selectedSegmentIndex == 2 }
     private var showingRecent: Bool { return query.isEmpty }
 
     override func viewDidLoad() {
@@ -91,32 +91,26 @@ final class SearchViewController: UIViewController, UITableViewDataSource, UITab
         if !reset && isLoading { return }
         if reset {
             generation += 1
-            page = 1
+            continuation = nil
             videos = []
             channels = []
             table.reloadData()
             table.backgroundView = MessageView(message: nil, loading: true)
         }
         let gen = generation
-        let p = page
+        let kind: InnerTube.SearchKind = channelMode ? .channels : (seg.selectedSegmentIndex == 1 ? .shorts : .videos)
         isLoading = true
-        Invidious.shared.search(query, page: p, type: channelMode ? "channel" : "video") { [weak self] result in
+        InnerTube.shared.search(query, kind: kind, continuation: reset ? nil : continuation) { [weak self] result in
             guard let self = self, gen == self.generation else { return }
             self.isLoading = false
             switch result {
-            case .success(let items):
-                for item in items {
-                    switch item {
-                    case .video(let v):
-                        if !self.videos.contains(where: { $0.videoId == v.videoId }) { self.videos.append(v) }
-                    case .channel(let c):
-                        if !self.channels.contains(where: { $0.authorId == c.authorId }) { self.channels.append(c) }
-                    case .other:
-                        break
-                    }
-                }
-                self.page = p + 1
-                self.canLoadMore = !items.isEmpty
+            case .success(let page):
+                let knownVideos = Set(self.videos.map { $0.videoId })
+                self.videos += page.videos.filter { !knownVideos.contains($0.videoId) }
+                let knownChannels = Set(self.channels.map { $0.authorId })
+                self.channels += page.channels.filter { !knownChannels.contains($0.authorId) }
+                self.continuation = page.continuation
+                self.canLoadMore = page.continuation != nil
                 self.updateMessage()
             case .failure(let e):
                 self.canLoadMore = false
@@ -163,7 +157,7 @@ final class SearchViewController: UIViewController, UITableViewDataSource, UITab
             let c = channels[indexPath.row]
             let cell = tableView.dequeueReusableCell(withIdentifier: ChannelCell.reuse, for: indexPath) as! ChannelCell
             var sub: [String] = []
-            if let n = c.subCount, n > 0 { sub.append(Fmt.number(n) + " Abonnenten") }
+            if let t = c.subText { sub.append(t) }
             if Store.shared.isSubscribed(c.authorId) { sub.append("abonniert") }
             cell.configure(name: c.author, thumbnail: c.thumbnail, subtitle: sub.joined(separator: " · "))
             return cell
@@ -190,7 +184,7 @@ final class SearchViewController: UIViewController, UITableViewDataSource, UITab
             let c = channels[indexPath.row]
             openChannel(id: c.authorId, name: c.author)
         } else {
-            openVideo(videos[indexPath.row])
+            openVideo(videos[indexPath.row], in: videos)
         }
     }
 

@@ -1,0 +1,661 @@
+import Foundation
+
+typealias JSONDict = [String: Any]
+
+enum APIError: LocalizedError {
+    case message(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .message(let m): return m
+        }
+    }
+}
+
+// MARK: - JSON-Helfer (InnerTube-Antworten sind tief verschachtelt und ändern sich oft)
+
+enum J {
+    static func text(_ o: Any?) -> String? {
+        if let s = o as? String { return s }
+        guard let d = o as? JSONDict else { return nil }
+        if let s = d["simpleText"] as? String { return s }
+        if let s = d["content"] as? String { return s }
+        if let runs = d["runs"] as? [JSONDict] {
+            let s = runs.compactMap { $0["text"] as? String }.joined()
+            return s.isEmpty ? nil : s
+        }
+        return nil
+    }
+
+    static func path(_ o: Any?, _ keys: String...) -> Any? {
+        var cur: Any? = o
+        for k in keys {
+            if let arr = cur as? [Any] {
+                guard let i = Int(k), i >= 0, i < arr.count else { return nil }
+                cur = arr[i]
+            } else if let d = cur as? JSONDict {
+                cur = d[k]
+            } else {
+                return nil
+            }
+            if cur == nil { return nil }
+        }
+        return cur
+    }
+
+    /// Erster Wert zu einem Schlüssel (Tiefensuche).
+    static func first(_ o: Any?, _ key: String) -> Any? {
+        if let d = o as? JSONDict {
+            if let v = d[key] { return v }
+            for v in d.values {
+                if let r = first(v, key) { return r }
+            }
+        } else if let a = o as? [Any] {
+            for v in a {
+                if let r = first(v, key) { return r }
+            }
+        }
+        return nil
+    }
+
+    static func all(_ o: Any?, _ key: String, _ out: inout [Any]) {
+        if let d = o as? JSONDict {
+            for (k, v) in d {
+                if k == key { out.append(v) } else { all(v, key, &out) }
+            }
+        } else if let a = o as? [Any] {
+            for v in a { all(v, key, &out) }
+        }
+    }
+
+    static func firstString(_ o: Any?, matching test: (String) -> Bool) -> String? {
+        if let s = o as? String { return test(s) ? s : nil }
+        if let d = o as? JSONDict {
+            for v in d.values {
+                if let r = firstString(v, matching: test) { return r }
+            }
+        } else if let a = o as? [Any] {
+            for v in a {
+                if let r = firstString(v, matching: test) { return r }
+            }
+        }
+        return nil
+    }
+
+    static func channelId(in o: Any?) -> String? {
+        var out: [Any] = []
+        all(o, "browseId", &out)
+        return out.compactMap { $0 as? String }.first(where: { $0.hasPrefix("UC") })
+    }
+
+    static func lastThumb(_ o: Any?) -> String? {
+        guard let list = path(o, "thumbnails") as? [JSONDict] else { return nil }
+        return list.last?["url"] as? String
+    }
+
+    static func url(_ s: String?) -> URL? {
+        guard let s = s, !s.isEmpty else { return nil }
+        if s.hasPrefix("//") { return URL(string: "https:" + s) }
+        return URL(string: s)
+    }
+}
+
+// MARK: - Parser für Video-, Shorts- und Kanal-Einträge
+
+enum Parser {
+    struct Items {
+        var videos: [Video] = []
+        var channels: [ChannelInfo] = []
+        var continuation: String?
+    }
+
+    static func items(_ root: Any?) -> Items {
+        var r = Items()
+        walk(root, &r)
+        return r
+    }
+
+    private static func walk(_ o: Any?, _ r: inout Items) {
+        if let a = o as? [Any] {
+            for v in a { walk(v, &r) }
+            return
+        }
+        guard let d = o as? JSONDict else { return }
+        for (k, v) in d {
+            switch k {
+            case "videoRenderer", "compactVideoRenderer", "gridVideoRenderer", "playlistVideoRenderer":
+                if let x = v as? JSONDict, let vid = video(x) { r.videos.append(vid) }
+            case "lockupViewModel":
+                if let x = v as? JSONDict, let vid = lockup(x) { r.videos.append(vid) }
+            case "shortsLockupViewModel":
+                if let x = v as? JSONDict, let vid = shortsLockup(x) { r.videos.append(vid) }
+            case "reelItemRenderer":
+                if let x = v as? JSONDict, let vid = reel(x) { r.videos.append(vid) }
+            case "channelRenderer":
+                if let x = v as? JSONDict, let ch = channel(x) { r.channels.append(ch) }
+            case "continuationItemRenderer":
+                if r.continuation == nil, let t = J.first(v, "token") as? String { r.continuation = t }
+            default:
+                walk(v, &r)
+            }
+        }
+    }
+
+    static func seconds(_ s: String) -> Int? {
+        let parts = s.split(separator: ":").map { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard !parts.isEmpty, parts.count <= 3, parts.allSatisfy({ $0 != nil }) else { return nil }
+        return parts.reduce(0) { $0 * 60 + ($1 ?? 0) }
+    }
+
+    private static func isLive(_ o: Any?) -> Bool {
+        return J.firstString(o, matching: { $0 == "LIVE" || $0.contains("LIVE_NOW") || $0 == "LIVE-STREAM" }) != nil
+    }
+
+    private static func video(_ d: JSONDict) -> Video? {
+        guard let id = d["videoId"] as? String else { return nil }
+        var v = Video(videoId: id, title: J.text(d["title"]) ?? J.text(d["headline"]) ?? "")
+        let owner = d["ownerText"] ?? d["longBylineText"] ?? d["shortBylineText"]
+        v.author = J.text(owner)
+        v.authorId = J.channelId(in: owner)
+        if let l = J.text(d["lengthText"]) { v.lengthSeconds = seconds(l) }
+        v.viewText = J.text(d["shortViewCountText"]) ?? J.text(d["viewCountText"])
+        v.publishedText = J.text(d["publishedTimeText"])
+        if v.lengthSeconds == nil && isLive(d["badges"] ?? d["thumbnailOverlays"]) { v.liveNow = true }
+        return v
+    }
+
+    private static func lockup(_ d: JSONDict) -> Video? {
+        guard (d["contentType"] as? String) == "LOCKUP_CONTENT_TYPE_VIDEO",
+              let id = d["contentId"] as? String else { return nil }
+        let meta = J.path(d, "metadata", "lockupMetadataViewModel")
+        var v = Video(videoId: id, title: J.text(J.path(meta, "title")) ?? "")
+        let rows = (J.path(meta, "metadata", "contentMetadataViewModel", "metadataRows") as? [JSONDict]) ?? []
+        let texts: [[String]] = rows.map { row in
+            let parts = (row["metadataParts"] as? [JSONDict]) ?? []
+            return parts.compactMap { J.text($0["text"]) }
+        }
+        var rest: [String] = []
+        if texts.count >= 2 {
+            v.author = texts[0].first
+            rest = Array(texts.dropFirst().joined())
+        } else {
+            rest = texts.first ?? []
+        }
+        for t in rest {
+            let lower = t.lowercased()
+            if lower.hasPrefix("vor ") || lower.contains("ago") || lower.contains("gestreamt") || lower.contains("premiere") {
+                v.publishedText = t
+            } else if v.viewText == nil {
+                let hasWord = lower.contains("aufruf") || lower.contains("zuschauer") || lower.contains("view") || lower.contains("watching")
+                v.viewText = hasWord ? t : t + " Aufrufe"
+            }
+        }
+        v.authorId = J.channelId(in: d["metadata"])
+        var badges: [Any] = []
+        J.all(J.path(d, "contentImage"), "thumbnailBadgeViewModel", &badges)
+        for b in badges {
+            guard let t = J.text((b as? JSONDict)?["text"]) else { continue }
+            if let s = seconds(t) { v.lengthSeconds = s } else if t.uppercased().contains("LIVE") { v.liveNow = true }
+        }
+        return v
+    }
+
+    private static func shortsLockup(_ d: JSONDict) -> Video? {
+        let endpoint = J.path(d, "onTap", "innertubeCommand", "reelWatchEndpoint")
+        guard let id = (J.path(endpoint, "videoId") as? String) ?? (J.first(d, "videoId") as? String) else { return nil }
+        var v = Video(videoId: id, title: J.text(J.path(d, "overlayMetadata", "primaryText")) ?? "")
+        v.viewText = J.text(J.path(d, "overlayMetadata", "secondaryText"))
+        v.isShort = true
+        return v
+    }
+
+    private static func reel(_ d: JSONDict) -> Video? {
+        guard let id = d["videoId"] as? String else { return nil }
+        var v = Video(videoId: id, title: J.text(d["headline"]) ?? "")
+        v.viewText = J.text(d["viewCountText"])
+        v.isShort = true
+        return v
+    }
+
+    private static func channel(_ d: JSONDict) -> ChannelInfo? {
+        guard let id = d["channelId"] as? String else { return nil }
+        var c = ChannelInfo(authorId: id, author: J.text(d["title"]) ?? "")
+        c.thumbnail = J.lastThumb(d["thumbnail"])
+        let candidates = [J.text(d["subscriberCountText"]), J.text(d["videoCountText"])].compactMap { $0 }
+        c.subText = candidates.first(where: { $0.contains("Abonnent") || $0.lowercased().contains("subscriber") })
+        c.description = J.text(d["descriptionSnippet"])
+        return c
+    }
+}
+
+// MARK: - RSS-Feed eines Kanals (genaue Datumsangaben, erkennt Shorts)
+
+final class RSSParser: NSObject, XMLParserDelegate {
+    private var videos: [Video] = []
+    private var cur: Video?
+    private var text = ""
+    private var inAuthor = false
+    private static let iso = ISO8601DateFormatter()
+
+    static func parse(_ data: Data) -> [Video] {
+        let p = RSSParser()
+        let x = XMLParser(data: data)
+        x.delegate = p
+        x.parse()
+        return p.videos
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        text = ""
+        switch elementName {
+        case "entry":
+            cur = Video(videoId: "", title: "")
+        case "author":
+            inAuthor = true
+        case "link":
+            if let h = attributeDict["href"], h.contains("/shorts/") { cur?.isShort = true }
+        case "media:statistics":
+            if let s = attributeDict["views"], let n = Int(s) { cur?.viewText = Fmt.number(n) + " Aufrufe" }
+        default:
+            break
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text += string
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        guard cur != nil else { return }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch elementName {
+        case "yt:videoId": cur?.videoId = t
+        case "yt:channelId": cur?.authorId = t
+        case "title": cur?.title = t
+        case "name": if inAuthor { cur?.author = t }
+        case "author": inAuthor = false
+        case "published":
+            if let date = RSSParser.iso.date(from: t) { cur?.published = Int(date.timeIntervalSince1970) }
+        case "entry":
+            if let v = cur, !v.videoId.isEmpty { videos.append(v) }
+            cur = nil
+        default:
+            break
+        }
+    }
+}
+
+// MARK: - Client
+
+/// Spricht die interne YouTube-API (InnerTube) direkt an.
+/// Suche, Kanäle, ähnliche Videos: WEB-Client. Streams: iOS-Client (HLS), Fallback ANDROID_VR (MP4).
+final class InnerTube {
+    static let shared = InnerTube()
+
+    enum SearchKind {
+        case videos, shorts, channels, popularWeek
+
+        var params: String {
+            switch self {
+            case .videos: return "EgIQAQ%3D%3D"
+            case .shorts: return "EgIQCQ%3D%3D"
+            case .channels: return "EgIQAg%3D%3D"
+            case .popularWeek: return "CAMSBAgDEAE="
+            }
+        }
+    }
+
+    enum ChannelTab {
+        case videos, shorts
+
+        var params: String {
+            switch self {
+            case .videos: return "EgZ2aWRlb3PyBgQKAjoA"
+            case .shorts: return "EgZzaG9ydHPyBgUKA5oBAA%3D%3D"
+            }
+        }
+    }
+
+    private struct Client {
+        let context: JSONDict
+        let headers: [String: String]
+    }
+
+    private static let webVersion = "2.20251120.01.00"
+    private static let iosVersion = "20.10.4"
+    private static let vrVersion = "1.62.27"
+
+    private let session: URLSession
+    private var rssCache: [String: (Date, [Video])] = [:]
+
+    private init() {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 20
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: c)
+    }
+
+    private var web: Client {
+        return Client(context: ["clientName": "WEB", "clientVersion": InnerTube.webVersion,
+                                "hl": "de", "gl": Settings.region],
+                      headers: ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+                                "X-Youtube-Client-Name": "1",
+                                "X-Youtube-Client-Version": InnerTube.webVersion])
+    }
+
+    private var ios: Client {
+        return Client(context: ["clientName": "IOS", "clientVersion": InnerTube.iosVersion,
+                                "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+                                "osName": "iPhone", "osVersion": "18.3.2.22D82",
+                                "hl": "de", "gl": Settings.region],
+                      headers: ["User-Agent": "com.google.ios.youtube/\(InnerTube.iosVersion) (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                                "X-Youtube-Client-Name": "5",
+                                "X-Youtube-Client-Version": InnerTube.iosVersion])
+    }
+
+    private var androidVR: Client {
+        return Client(context: ["clientName": "ANDROID_VR", "clientVersion": InnerTube.vrVersion,
+                                "deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32,
+                                "osName": "Android", "osVersion": "12L",
+                                "hl": "de", "gl": Settings.region],
+                      headers: ["User-Agent": "com.google.android.apps.youtube.vr.oculus/\(InnerTube.vrVersion) (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                                "X-Youtube-Client-Name": "28",
+                                "X-Youtube-Client-Version": InnerTube.vrVersion])
+    }
+
+    /// Ruft `done` auf einem Hintergrund-Thread auf (Parsen nicht im Main-Thread).
+    private func post(_ endpoint: String, _ client: Client, _ body: JSONDict,
+                      done: @escaping (Result<JSONDict, Error>) -> Void) {
+        guard let url = URL(string: "https://www.youtube.com/youtubei/v1/\(endpoint)?prettyPrint=false") else { return }
+        var b = body
+        b["context"] = ["client": client.context]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = try? JSONSerialization.data(withJSONObject: b, options: [])
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        for (k, v) in client.headers { req.setValue(v, forHTTPHeaderField: k) }
+        session.dataTask(with: req) { data, response, error in
+            if let error = error {
+                done(.failure(error))
+                return
+            }
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            var obj: JSONDict?
+            if let data = data {
+                obj = (try? JSONSerialization.jsonObject(with: data, options: [])) as? JSONDict
+            }
+            if code >= 400 || obj == nil {
+                let msg = (J.path(obj, "error", "message") as? String) ?? "YouTube antwortet mit HTTP \(code)."
+                done(.failure(APIError.message(msg)))
+            } else if let o = obj {
+                done(.success(o))
+            }
+        }.resume()
+    }
+
+    // MARK: Suche
+
+    func search(_ query: String, kind: SearchKind, continuation: String?,
+                done: @escaping (Result<SearchPage, Error>) -> Void) {
+        var body: JSONDict = ["query": query, "params": kind.params]
+        if let c = continuation { body = ["continuation": c] }
+        post("search", web, body) { r in
+            let out = r.map { j -> SearchPage in
+                let items = Parser.items(j)
+                var videos = items.videos
+                if kind == .shorts {
+                    videos = videos.map { v in
+                        var s = v
+                        s.isShort = true
+                        return s
+                    }
+                }
+                return SearchPage(videos: videos, channels: items.channels, continuation: items.continuation)
+            }
+            DispatchQueue.main.async { done(out) }
+        }
+    }
+
+    // MARK: Kanal
+
+    func channel(_ id: String, tab: ChannelTab, continuation: String?,
+                 done: @escaping (Result<(ChannelInfo?, VideoPage), Error>) -> Void) {
+        var body: JSONDict = ["browseId": id, "params": tab.params]
+        if let c = continuation { body = ["continuation": c] }
+        post("browse", web, body) { r in
+            let out = r.map { j -> (ChannelInfo?, VideoPage) in
+                let items = Parser.items(j)
+                var videos = items.videos
+                if tab == .shorts {
+                    videos = videos.map { v in
+                        var s = v
+                        s.isShort = true
+                        return s
+                    }
+                }
+                return (InnerTube.channelInfo(j, id: id), VideoPage(videos: videos, continuation: items.continuation))
+            }
+            DispatchQueue.main.async { done(out) }
+        }
+    }
+
+    private static func channelInfo(_ j: JSONDict, id: String) -> ChannelInfo? {
+        guard let meta = J.path(j, "metadata", "channelMetadataRenderer") as? JSONDict else { return nil }
+        var c = ChannelInfo(authorId: (meta["externalId"] as? String) ?? id, author: (meta["title"] as? String) ?? "")
+        c.thumbnail = J.lastThumb(meta["avatar"])
+        c.description = meta["description"] as? String
+        c.subText = J.firstString(j["header"], matching: { $0.contains("Abonnent") || $0.lowercased().contains("subscriber") })
+        return c
+    }
+
+    /// Neueste Videos eines Kanals über den RSS-Feed (10 Minuten zwischengespeichert). Nur im Main-Thread aufrufen.
+    func feed(_ channelId: String, done: @escaping (Result<[Video], Error>) -> Void) {
+        if let c = rssCache[channelId], Date().timeIntervalSince(c.0) < 600 {
+            done(.success(c.1))
+            return
+        }
+        guard let url = URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channelId)") else { return }
+        session.dataTask(with: url) { data, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let result: Result<[Video], Error>
+            if let data = data, code < 400 {
+                result = .success(RSSParser.parse(data))
+            } else {
+                result = .failure(error ?? APIError.message("Feed nicht erreichbar (HTTP \(code))."))
+            }
+            DispatchQueue.main.async {
+                if case .success(let v) = result { self.rssCache[channelId] = (Date(), v) }
+                done(result)
+            }
+        }.resume()
+    }
+
+    // MARK: Startseite
+
+    /// Popular videos of the week for a search term (YouTube no longer has a trends page).
+    func popular(_ query: String, continuation: String?, done: @escaping (Result<VideoPage, Error>) -> Void) {
+        search(query, kind: .popularWeek, continuation: continuation) { r in
+            done(r.map { VideoPage(videos: $0.videos.filter { $0.isShort != true }, continuation: $0.continuation) })
+        }
+    }
+
+    /// „Für dich“: ähnliche Videos zu den zuletzt angesehenen Videos (ohne Konto).
+    func forYou(done: @escaping (Result<[Video], Error>) -> Void) {
+        let history = Store.shared.history
+        let seeds = history.filter { $0.video.isShort != true }.prefix(4).map { $0.video.videoId }
+        if seeds.isEmpty {
+            popular("Musik", continuation: nil) { r in done(r.map { $0.videos }) }
+            return
+        }
+        let watched = Set(history.map { $0.video.videoId })
+        let group = DispatchGroup()
+        var lists = [[Video]](repeating: [], count: seeds.count)
+        var lastError: Error?
+        for (i, id) in seeds.enumerated() {
+            group.enter()
+            next(id) { r in
+                switch r {
+                case .success(let n): lists[i] = n.related
+                case .failure(let e): lastError = e
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            var out: [Video] = []
+            var seen = Set<String>()
+            let longest = lists.map { $0.count }.max() ?? 0
+            for row in 0..<longest {
+                for list in lists where row < list.count {
+                    let v = list[row]
+                    if v.isShort == true || watched.contains(v.videoId) || seen.contains(v.videoId) { continue }
+                    seen.insert(v.videoId)
+                    out.append(v)
+                }
+            }
+            if out.isEmpty, let e = lastError { done(.failure(e)) } else { done(.success(out)) }
+        }
+    }
+
+    // MARK: Video
+
+    struct NextInfo {
+        var related: [Video] = []
+        var ownerThumb: String?
+        var subText: String?
+        var dateText: String?
+    }
+
+    func next(_ id: String, done: @escaping (Result<NextInfo, Error>) -> Void) {
+        post("next", web, ["videoId": id]) { r in
+            let out = r.map { j -> NextInfo in
+                var n = NextInfo()
+                let primary = J.first(j, "videoPrimaryInfoRenderer")
+                n.dateText = J.text(J.path(primary, "dateText"))
+                let owner = J.first(j, "videoOwnerRenderer")
+                n.ownerThumb = J.lastThumb(J.path(owner, "thumbnail"))
+                n.subText = J.text(J.path(owner, "subscriberCountText"))
+                let secondary = J.first(j, "secondaryResults") ?? j
+                n.related = Parser.items(secondary).videos.filter { $0.videoId != id }
+                return n
+            }
+            DispatchQueue.main.async { done(out) }
+        }
+    }
+
+    /// Streams + Basisdaten. iOS-Client liefert HLS (alle Qualitäten), ANDROID_VR als Fallback (MP4 360p).
+    func player(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
+        post("player", ios, body) { r in
+            var details: VideoDetails?
+            var reason: String?
+            switch r {
+            case .success(let j):
+                reason = InnerTube.unplayableReason(j)
+                details = InnerTube.parsePlayer(j, id: id)
+            case .failure(let e):
+                reason = e.localizedDescription
+            }
+            if reason == nil, let d = details, d.hlsURL != nil {
+                self.loadMaster(d, done: done)
+                return
+            }
+            self.post("player", self.androidVR, body) { r2 in
+                if case .success(let j2) = r2, InnerTube.unplayableReason(j2) == nil,
+                   var d2 = InnerTube.parsePlayer(j2, id: id) {
+                    if let d = details {
+                        if !d.description.isEmpty { d2.description = d.description }
+                        if d2.hlsURL == nil { d2.hlsURL = d.hlsURL }
+                        if d2.audioURL == nil { d2.audioURL = d.audioURL }
+                    }
+                    if d2.hlsURL != nil {
+                        self.loadMaster(d2, done: done)
+                    } else {
+                        DispatchQueue.main.async { done(.success(d2)) }
+                    }
+                } else {
+                    let msg = reason ?? "Dieses Video kann nicht abgespielt werden."
+                    DispatchQueue.main.async { done(.failure(APIError.message(msg))) }
+                }
+            }
+        }
+    }
+
+    private func loadMaster(_ d: VideoDetails, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        guard let url = d.hlsURL else {
+            DispatchQueue.main.async { done(.success(d)) }
+            return
+        }
+        session.dataTask(with: url) { data, _, _ in
+            var out = d
+            if let data = data, let text = String(data: data, encoding: .utf8) {
+                out.master = HLSMaster(text: text)
+            }
+            DispatchQueue.main.async { done(.success(out)) }
+        }.resume()
+    }
+
+    private static func unplayableReason(_ j: JSONDict) -> String? {
+        let status = J.path(j, "playabilityStatus", "status") as? String
+        if status == "OK" { return nil }
+        return (J.path(j, "playabilityStatus", "reason") as? String) ?? "Video nicht verfügbar (\(status ?? "?"))."
+    }
+
+    private static func parsePlayer(_ j: JSONDict, id: String) -> VideoDetails? {
+        guard let vd = j["videoDetails"] as? JSONDict else { return nil }
+        var v = Video(videoId: (vd["videoId"] as? String) ?? id, title: (vd["title"] as? String) ?? "")
+        v.author = vd["author"] as? String
+        v.authorId = vd["channelId"] as? String
+        v.lengthSeconds = Int((vd["lengthSeconds"] as? String) ?? "")
+        if let n = Int((vd["viewCount"] as? String) ?? "") { v.viewText = Fmt.number(n) + " Aufrufe" }
+        if (vd["isLive"] as? Bool) == true { v.liveNow = true }
+        var d = VideoDetails(video: v)
+        d.description = (vd["shortDescription"] as? String) ?? ""
+        let sd = j["streamingData"] as? JSONDict
+        if let s = sd?["hlsManifestUrl"] as? String { d.hlsURL = URL(string: s) }
+        let formats = (sd?["formats"] as? [JSONDict]) ?? []
+        if let f = formats.first(where: { ($0["itag"] as? Int) == 18 }), let s = f["url"] as? String {
+            d.muxedURL = URL(string: s)
+        }
+        let adaptive = (sd?["adaptiveFormats"] as? [JSONDict]) ?? []
+        let audio = adaptive
+            .filter { (($0["mimeType"] as? String) ?? "").hasPrefix("audio/mp4") && $0["url"] is String }
+            .sorted { (($0["bitrate"] as? Int) ?? 0) > (($1["bitrate"] as? Int) ?? 0) }
+        if let s = audio.first?["url"] as? String { d.audioURL = URL(string: s) }
+        return d
+    }
+
+    /// Player-Daten und Infos (Kanal, ähnliche Videos) parallel laden.
+    func videoDetails(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        let group = DispatchGroup()
+        var playerResult: Result<VideoDetails, Error>?
+        var nextInfo: NextInfo?
+        group.enter()
+        player(id) { r in
+            playerResult = r
+            group.leave()
+        }
+        group.enter()
+        next(id) { r in
+            if case .success(let n) = r { nextInfo = n }
+            group.leave()
+        }
+        group.notify(queue: .main) {
+            switch playerResult {
+            case .some(.success(var d)):
+                if let n = nextInfo {
+                    d.recommended = n.related
+                    d.authorThumb = n.ownerThumb
+                    d.subText = n.subText
+                    d.dateText = n.dateText
+                }
+                done(.success(d))
+            case .some(.failure(let e)):
+                done(.failure(e))
+            case .none:
+                done(.failure(APIError.message("Unbekannter Fehler.")))
+            }
+        }
+    }
+}

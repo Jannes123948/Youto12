@@ -82,7 +82,11 @@ final class VideoCell: UITableViewCell {
         titleLabel.text = v.title
         let lines = [v.author ?? "", Fmt.meta(v)].filter { !$0.isEmpty }
         metaLabel.text = lines.joined(separator: "\n")
-        if v.liveNow == true {
+        if v.isShort == true {
+            durationLabel.isHidden = false
+            durationLabel.text = " SHORTS "
+            durationLabel.backgroundColor = Theme.accent
+        } else if v.liveNow == true {
             durationLabel.isHidden = false
             durationLabel.text = " LIVE "
             durationLabel.backgroundColor = Theme.accent
@@ -140,7 +144,7 @@ final class ChannelCell: UITableViewCell {
     func configure(name: String, thumbnail: String?, subtitle: String?) {
         nameLabel.text = name
         subLabel.text = subtitle
-        avatar.setURL(Invidious.shared.absolute(thumbnail))
+        avatar.setURL(J.url(thumbnail))
     }
 }
 
@@ -151,6 +155,8 @@ final class ChannelHeaderView: UIView {
     let nameLabel = label(19, .bold, Theme.text, lines: 2)
     let subLabel = label(13, .regular, Theme.secondary)
     let subscribeButton = UIButton(type: .system)
+    let tabs = UISegmentedControl(items: ["Videos", "Shorts"])
+    static let height: CGFloat = 132
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -167,19 +173,25 @@ final class ChannelHeaderView: UIView {
         addSubview(nameLabel)
         addSubview(subLabel)
         addSubview(subscribeButton)
+        tabs.selectedSegmentIndex = 0
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tabs)
         NSLayoutConstraint.activate([
             avatar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            avatar.centerYAnchor.constraint(equalTo: centerYAnchor),
+            avatar.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            tabs.topAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 14),
+            tabs.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            tabs.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             avatar.widthAnchor.constraint(equalToConstant: 60),
             avatar.heightAnchor.constraint(equalToConstant: 60),
             nameLabel.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 12),
             nameLabel.trailingAnchor.constraint(equalTo: subscribeButton.leadingAnchor, constant: -10),
-            nameLabel.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+            nameLabel.bottomAnchor.constraint(equalTo: avatar.centerYAnchor, constant: 2),
             subLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             subLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
             subLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
             subscribeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            subscribeButton.centerYAnchor.constraint(equalTo: centerYAnchor)
+            subscribeButton.centerYAnchor.constraint(equalTo: avatar.centerYAnchor)
         ])
     }
 
@@ -275,15 +287,14 @@ final class VideoInfoCell: UITableViewCell {
                    quality: String?, expanded: Bool) {
         titleLabel.text = video.title
         var meta: [String] = []
-        if let n = video.viewCount, n > 0 { meta.append(Fmt.number(n) + " Aufrufe") }
-        if let p = video.published, p > 0 { meta.append(Fmt.ago(p)) }
-        if let l = details?.likeCount, l > 0 { meta.append(Fmt.number(l) + " Mag ich") }
+        if let t = video.viewText, !t.isEmpty { meta.append(t) }
+        if let t = details?.dateText ?? video.publishedText, !t.isEmpty { meta.append(t) }
         metaLabel.text = meta.joined(separator: " · ")
         metaLabel.isHidden = meta.isEmpty
         authorLabel.text = video.author ?? ""
-        subsLabel.text = details?.subCountText.map { $0 + " Abonnenten" }
+        subsLabel.text = details?.subText
         subsLabel.isHidden = subsLabel.text == nil
-        avatar.setURL(Invidious.shared.absolute(details?.authorThumb))
+        avatar.setURL(J.url(details?.authorThumb))
         subscribeButton.isHidden = video.authorId == nil
         Theme.pill(subscribeButton, title: subscribed ? "Abonniert" : "Abonnieren", filled: !subscribed)
         Theme.pill(favButton, title: favorite ? "♥ Favorit" : "♡ Favorit", filled: false)

@@ -35,6 +35,16 @@ enum Icons {
         stroke(p, 2)
     }
 
+    static let shorts: UIImage = make {
+        stroke(UIBezierPath(roundedRect: CGRect(x: 7, y: 2.5, width: 12, height: 21), cornerRadius: 3.5), 2)
+        let tri = UIBezierPath()
+        tri.move(to: CGPoint(x: 11, y: 9))
+        tri.addLine(to: CGPoint(x: 11, y: 17))
+        tri.addLine(to: CGPoint(x: 16.5, y: 13))
+        tri.close()
+        tri.fill()
+    }
+
     static let search: UIImage = make {
         stroke(UIBezierPath(ovalIn: CGRect(x: 4, y: 4, width: 14, height: 14)), 2.2)
         let p = UIBezierPath()

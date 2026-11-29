@@ -3,37 +3,34 @@ import AVFoundation
 import MediaPlayer
 
 struct StreamOption {
+    enum Kind {
+        case hls(Int?)
+        case url(URL)
+    }
+
     let label: String
-    let url: URL
+    let kind: Kind
     let height: Int
     let audioOnly: Bool
 }
 
 enum Streams {
     static func options(for d: VideoDetails) -> [StreamOption] {
-        let api = Invidious.shared
         var out: [StreamOption] = []
-        if d.video.liveNow == true, let u = api.absolute(d.hlsUrl) {
-            out.append(StreamOption(label: "Live", url: u, height: 100_000, audioOnly: false))
-        }
-        for f in d.formatStreams {
-            guard let u = api.absolute(f.url) else { continue }
-            let label = f.label ?? "Video"
-            if out.contains(where: { $0.label == label }) { continue }
-            out.append(StreamOption(label: label, url: u, height: leadingNumber(label), audioOnly: false))
-        }
-        out.sort { $0.height > $1.height }
-        if out.isEmpty {
-            let local = Settings.proxy ? "&local=true" : ""
-            if let u = URL(string: api.base + "/latest_version?id=" + d.video.videoId + "&itag=18" + local) {
-                out.append(StreamOption(label: "360p", url: u, height: 360, audioOnly: false))
+        let live = d.video.liveNow == true
+        if let m = d.master {
+            out.append(StreamOption(label: live ? "Live (Auto)" : "Auto", kind: .hls(nil), height: 100_000, audioOnly: false))
+            for h in m.heights where h >= 144 {
+                out.append(StreamOption(label: "\(h)p", kind: .hls(h), height: h, audioOnly: false))
             }
+        } else if let u = d.hlsURL {
+            out.append(StreamOption(label: live ? "Live" : "Auto", kind: .url(u), height: 100_000, audioOnly: false))
         }
-        let audios = d.adaptiveFormats
-            .filter { $0.type.hasPrefix("audio/mp4") && $0.url != nil }
-            .sorted { $0.bitrate > $1.bitrate }
-        if let a = audios.first, let u = api.absolute(a.url) {
-            out.append(StreamOption(label: "Nur Audio", url: u, height: 0, audioOnly: true))
+        if let u = d.muxedURL {
+            out.append(StreamOption(label: "360p (MP4)", kind: .url(u), height: 360, audioOnly: false))
+        }
+        if let u = d.audioURL, !live {
+            out.append(StreamOption(label: "Nur Audio", kind: .url(u), height: 0, audioOnly: true))
         }
         return out
     }
@@ -44,7 +41,7 @@ enum Streams {
         case .best:
             return videos.first ?? opts.first
         case .hd720:
-            return videos.first(where: { $0.height <= 720 }) ?? videos.last ?? opts.first
+            return videos.first(where: { $0.height <= 720 }) ?? videos.first ?? opts.first
         case .sd360:
             return videos.first(where: { $0.height <= 360 }) ?? videos.last ?? opts.first
         case .audio:
@@ -52,8 +49,21 @@ enum Streams {
         }
     }
 
-    private static func leadingNumber(_ s: String) -> Int {
-        return Int(String(s.prefix(while: { $0 >= "0" && $0 <= "9" }))) ?? 0
+    /// Builds the AVPlayerItem; for HLS, a loader that must be retained as long as the item plays.
+    static func makeItem(_ o: StreamOption, _ d: VideoDetails) -> (AVPlayerItem, HLSLoader?) {
+        switch o.kind {
+        case .url(let u):
+            return (AVPlayerItem(url: u), nil)
+        case .hls(let maxHeight):
+            if let m = d.master, let u = URL(string: "\(HLSLoader.scheme)://master/\(d.video.videoId).m3u8") {
+                let loader = HLSLoader(playlist: m.playlist(maxHeight: maxHeight))
+                let asset = AVURLAsset(url: u)
+                asset.resourceLoader.setDelegate(loader, queue: HLSLoader.queue)
+                return (AVPlayerItem(asset: asset), loader)
+            }
+            if let h = d.hlsURL { return (AVPlayerItem(url: h), nil) }
+            return (AVPlayerItem(url: URL(fileURLWithPath: "/dev/null")), nil)
+        }
     }
 }
 
@@ -71,6 +81,7 @@ final class PlayerManager: NSObject {
     private var statusObservation: NSKeyValueObservation?
     private var rateObservation: NSKeyValueObservation?
     private var artwork: MPMediaItemArtwork?
+    private var loader: HLSLoader?
 
     var currentVideoId: String? { return current?.video.videoId }
 
@@ -101,7 +112,8 @@ final class PlayerManager: NSObject {
         currentOption = option
         artwork = nil
         try? AVAudioSession.sharedInstance().setActive(true)
-        let item = AVPlayerItem(url: option.url)
+        let (item, hlsLoader) = Streams.makeItem(option, d)
+        loader = hlsLoader
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
             let msg = item.error?.localizedDescription ?? "Unbekannter Fehler"
@@ -126,6 +138,7 @@ final class PlayerManager: NSObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         statusObservation = nil
+        loader = nil
         current = nil
         currentOption = nil
         options = []
@@ -206,7 +219,7 @@ final class PlayerManager: NSObject {
     }
 
     private func loadArtwork(for v: Video) {
-        guard let url = URL(string: "https://i.ytimg.com/vi/\(v.videoId)/hqdefault.jpg") else { return }
+        guard let url = v.largeThumbnailURL else { return }
         let id = v.videoId
         ImageLoader.shared.load(url) { [weak self] img in
             guard let self = self, let img = img, self.currentVideoId == id else { return }

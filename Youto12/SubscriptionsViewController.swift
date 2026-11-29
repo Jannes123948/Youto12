@@ -41,7 +41,7 @@ final class SubscriptionsViewController: VideoListViewController {
         showMessage(subs.isEmpty ? noSubsText : nil, loading: false)
     }
 
-    private let noSubsText = "Noch keine Abos.\n\nÖffne einen Kanal (über die Suche oder unter einem Video) und tippe auf „Abonnieren“. Abos werden nur auf diesem Gerät gespeichert."
+    private let noSubsText = "Noch keine Abos.\n\nÖffne einen Kanal (über die Suche oder unter einem Video) und tippe auf „Abonnieren“. Abos werden nur auf diesem Gerät gespeichert. Shorts deiner Abos findest du im Shorts-Tab."
 
     override var emptyMessage: String {
         return subs.isEmpty ? noSubsText : "Keine neuen Videos gefunden."
@@ -69,10 +69,10 @@ final class SubscriptionsViewController: VideoListViewController {
         var lastError: Error?
         for ch in list {
             group.enter()
-            Invidious.shared.channelVideos(ch.authorId, page: 1, continuation: nil) { r in
+            InnerTube.shared.feed(ch.authorId) { r in
                 switch r {
-                case .success(let p):
-                    for original in p.videos.prefix(15) {
+                case .success(let list):
+                    for original in list where original.isShort != true {
                         var v = original
                         if v.author == nil { v.author = ch.author }
                         if v.authorId == nil { v.authorId = ch.authorId }

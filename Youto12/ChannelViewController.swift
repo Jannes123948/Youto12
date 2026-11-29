@@ -5,7 +5,7 @@ final class ChannelViewController: VideoListViewController {
     private var name: String
     private var info: ChannelInfo?
     private var continuation: String?
-    private let header = ChannelHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: 88))
+    private let header = ChannelHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: ChannelHeaderView.height))
 
     init(channelId: String, name: String) {
         self.channelId = channelId
@@ -16,33 +16,41 @@ final class ChannelViewController: VideoListViewController {
 
     required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    private var tab: InnerTube.ChannelTab { return header.tabs.selectedSegmentIndex == 1 ? .shorts : .videos }
+
     override var pagingEnabled: Bool { return continuation != nil }
-    override var emptyMessage: String { return "Dieser Kanal hat keine Videos." }
+    override var emptyMessage: String {
+        return tab == .shorts ? "Dieser Kanal hat keine Shorts." : "Dieser Kanal hat keine Videos."
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
-        header.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 88)
+        header.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: ChannelHeaderView.height)
         header.nameLabel.text = name
         header.subscribeButton.addTarget(self, action: #selector(toggleSubscription), for: .touchUpInside)
+        header.tabs.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
         table.tableHeaderView = header
         updateButton()
-        loadInfo()
         NotificationCenter.default.addObserver(self, selector: #selector(updateButton), name: .storeChanged, object: nil)
     }
 
-    private func loadInfo() {
-        Invidious.shared.channel(channelId) { [weak self] r in
-            guard let self = self, case .success(let info) = r else { return }
-            self.info = info
-            if !info.author.isEmpty {
-                self.name = info.author
-                self.title = info.author
-            }
-            self.header.nameLabel.text = self.name
-            if let n = info.subCount, n > 0 { self.header.subLabel.text = Fmt.number(n) + " Abonnenten" }
-            self.header.avatar.setURL(Invidious.shared.absolute(info.thumbnail))
+    @objc private func tabChanged() {
+        continuation = nil
+        videos = []
+        table.reloadData()
+        reload()
+    }
+
+    private func apply(_ info: ChannelInfo) {
+        self.info = info
+        if !info.author.isEmpty {
+            name = info.author
+            title = info.author
         }
+        header.nameLabel.text = name
+        header.subLabel.text = info.subText
+        header.avatar.setURL(J.url(info.thumbnail))
     }
 
     @objc private func updateButton() {
@@ -57,9 +65,10 @@ final class ChannelViewController: VideoListViewController {
         let cont = page == 1 ? nil : continuation
         let fallbackName = name
         let id = channelId
-        Invidious.shared.channelVideos(channelId, page: page, continuation: cont) { [weak self] r in
+        InnerTube.shared.channel(channelId, tab: tab, continuation: cont) { [weak self] r in
             switch r {
-            case .success(let p):
+            case .success(let (info, p)):
+                if let info = info { self?.apply(info) }
                 self?.continuation = p.continuation
                 done(.success(p.videos.map { v in
                     var v = v

@@ -11,6 +11,8 @@ final class LibraryViewController: VideoListViewController {
         navigationItem.titleView = seg
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Leeren", style: .plain,
                                                             target: self, action: #selector(clearTapped))
+        navigationItem.leftBarButtonItem = UIBarButtonItem(image: Icons.settings, style: .plain,
+                                                           target: self, action: #selector(openSettings))
         super.viewDidLoad()
         NotificationCenter.default.addObserver(self, selector: #selector(storeChanged), name: .storeChanged, object: nil)
     }
@@ -22,7 +24,7 @@ final class LibraryViewController: VideoListViewController {
 
     @objc private func segmentChanged() { reload() }
     @objc private func storeChanged() { reload() }
-    override func instanceChanged() {}
+    override func regionChanged() {}
 
     override var emptyMessage: String {
         return isHistory
@@ -38,6 +40,10 @@ final class LibraryViewController: VideoListViewController {
     override func progress(for v: Video) -> Double {
         guard let e = Store.shared.entry(v.videoId), let l = v.lengthSeconds, l > 0 else { return 0 }
         return e.position / Double(l)
+    }
+
+    @objc private func openSettings() {
+        navigationController?.pushViewController(SettingsViewController(), animated: true)
     }
 
     @objc private func clearTapped() {

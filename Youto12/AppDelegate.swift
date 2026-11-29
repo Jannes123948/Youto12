@@ -28,10 +28,10 @@ final class MainTabBarController: UITabBarController {
         super.viewDidLoad()
         viewControllers = [
             nav(HomeViewController(), "Start", Icons.home),
+            nav(ShortsViewController(), "Shorts", Icons.shorts),
             nav(SearchViewController(), "Suche", Icons.search),
             nav(SubscriptionsViewController(), "Abos", Icons.subscriptions),
-            nav(LibraryViewController(), "Mediathek", Icons.library),
-            nav(SettingsViewController(), "Einstellungen", Icons.settings)
+            nav(LibraryViewController(), "Mediathek", Icons.library)
         ]
     }
 
