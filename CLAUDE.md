@@ -7,7 +7,8 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 - Releases: `v0.0.1` (Invidious), `v0.0.2` (InnerTube + Shorts), `v0.0.3` (DASH→HLS), `v0.0.4` (Anmeldung,
   Qualitätsstufen, Hintergrund-Fix), `v0.0.5` (neue Oberfläche mit Mini-Player), `v0.0.5.5` (Android-VR ohne PO-Token,
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
-  `v0.0.7` (aktuell, Shorts: erste 10 s vorladen, kein Neulade-Kreislauf), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
+  `v0.0.7.2` (aktuell, Client-Wechsel im Proxy gegen 1:02), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -58,7 +59,17 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   WEB/MWEB/TV → „Seite muss neu geladen werden“ (bräuchten signatureTimestamp + Signatur-Entschlüsselung).
 - Shorts-Tonspuren gibt es mehrfach mit gleicher itag (`xtags` drc = komprimiert, vb = Sprachverstärkung) → nur die
   normale Spur behalten (in `parsePlayer`).
-- **Offenes Hauptproblem: Abbruch bei 1:02 auf dem Gerät** (0.0.4–0.0.6, alle Videos; 0.0.5.5 zeitweise ab 0:15).
+- **Stream-Test-Ergebnis (11/2026, macOS-Runner):** Unsere Pipeline (DashHLS + Proxy + AVPlayer) spielt über 1:02
+  hinaus, Seek um +90 s funktioniert, Video läuft bis zum Ende – mit **jedem** Client (VR, iOS, Android), mit und ohne
+  Proxy. Der Code ist also richtig; das 1:02-Problem entsteht nur auf dem Gerät/Anschluss des Nutzers (YouTube-Seite).
+- Dateien einer itag sind bei allen Clients **byte-gleich** (gleiche `contentLength`, `indexRange`, `lastModified`/`lmt`).
+  Android-VR lehnt auch manche normale Videos ab (z. B. `9bZkp7q19f0`, LOGIN_REQUIRED) → dort greift der iOS-Weg.
+- **Client-Wechsel im Proxy (0.0.7.2):** Fehlschlag eines Stücks → abwechselnd frische URL desselben Clients und Wechsel
+  zum nächsten Client (`ANDROID_VR` → `ANDROID` → `IOS`, `switchClient`/`trySwitch`, nur bei gleichem `lmt`), bis 6
+  Versuche. Alle Spuren des Videos ziehen mit um; Log „Wechsel zu Client …“ in Stream-Infos. Test-Hook
+  `LocalProxy.testRefuse` + `REFUSE_AFTER=<Byte>` im Stream-Test simuliert die Sperre.
+- **Offenes Hauptproblem: Abbruch bei 1:02 auf dem Gerät** (0.0.4–0.0.7, alle Videos; 0.0.5.5 zeitweise ab 0:15).
+  Ab 0.0.7.2 soll der Client-Wechsel das abfangen – auf dem Gerät noch ungetestet.
   In 0.0.6 mit Proxy: Bild bleibt stehen, Ton auch weg. Von Windows aus laden **alle** Segmente (VR und iOS, auch mit
   AppleCoreMedia-UA, auch sequenziell wie AVPlayer) → auf dem PC nicht reproduzierbar.
   Wahrscheinlichste Ursache: Auf dem Gerät lehnt YouTube Android-VR ab → Fallback iOS-Client → iOS-Streams ohne
@@ -152,3 +163,5 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
 - **0.0.7**: Shorts: erste 10 s der nächsten 4 Shorts im Speicher (Proxy-Cache), Shorts starten mit ≤ 720p; Stall →
   erst nach 20 s neu laden (Nutzer meldete weiterhin Neuladen alle paar Sekunden). Stream-Test-Workflow neu.
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
+- **0.0.7.2**: Proxy wechselt bei verweigerten Stücken automatisch den Client (Android-VR → Android → iOS, byte-gleiche
+  Dateien) und lädt dasselbe Stück dort; Stream-Test simuliert die Sperre (`REFUSE_AFTER`). Ziel: Fix für 1:02.

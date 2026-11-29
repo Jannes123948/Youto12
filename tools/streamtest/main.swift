@@ -91,6 +91,12 @@ final class InnerTube {
 let clientName = clientDef(clientArg).name
 if useProxy {
     LocalProxy.shared.onLog = { log("PROXY: " + $0) }
+    // REFUSE_AFTER=<Byte>: simulates the device problem (YouTube refuses the first client from this byte on)
+    if let n = Int(ProcessInfo.processInfo.environment["REFUSE_AFTER"] ?? "") {
+        let refused = clientDef(clientArg).name
+        log("Simuliere Sperre: \(refused) ab Byte \(n)")
+        LocalProxy.shared.testRefuse = { client, lo in client == refused && lo > n }
+    }
     LocalProxy.shared.start()
     for _ in 0..<50 where LocalProxy.shared.baseURL == nil { Thread.sleep(forTimeInterval: 0.1) }
     log("Proxy: \(LocalProxy.shared.baseURL ?? "NICHT BEREIT")")
@@ -175,9 +181,11 @@ let timer = Timer(timeInterval: 0.25, repeats: true) { t in
         log("SEEK → \(target)")
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
     }
-    if elapsed > total {
+    let duration = item.duration.seconds
+    let atEnd = duration.isFinite && pos >= duration - 1.5
+    if elapsed > total || (atEnd && seekDone) {
         t.invalidate()
-        let ok = frames > 20 && stuckTicks < 3
+        let ok = frames > 20 && (stuckTicks < 3 || atEnd)
         log(ok ? "ERGEBNIS: OK" : "ERGEBNIS: PROBLEM (frames \(frames), stuck \(stuckTicks))")
         exit(ok ? 0 : 1)
     }

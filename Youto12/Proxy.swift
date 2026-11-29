@@ -7,13 +7,20 @@ import Network
 /// (0.0.5: picture stopped at 1:02, 0.0.5.5: from 0:15, after seeking nothing played). Here, the app fetches
 /// every segment itself with URLSession. If YouTube refuses a segment (403 etc.), we fetch fresh stream URLs
 /// in the background and load the same segment again – AVPlayer notices nothing and keeps playing.
+///
+/// Client switch (0.0.8): Stream test on macOS (11/2026) showed the pipeline itself plays fine past 1:02 and seeking
+/// works. The 1:02 stop happens only on the user's device/connection: YouTube refuses the iOS client's streams
+/// after ~1 min without a PO token (Android-VR, which needs none, rejects many videos and all Shorts). The files
+/// of one itag are byte-identical across clients (same contentLength/lmt), so when a client is refused, the proxy
+/// switches to the next client (Android-VR → Android → iOS) and loads the same bytes from there.
 final class LocalProxy {
     static let shared = LocalProxy()
 
     private struct Stream {
         var url: URL
         let videoId: String
-        let client: String
+        /// client whose URL is currently used (can change, see `switchClient`)
+        var client: String
         let itag: Int
         let isAudio: Bool
     }
@@ -25,6 +32,11 @@ final class LocalProxy {
     private var streams: [String: Stream] = [:]
     private var waiting: [String: [(Bool) -> Void]] = [:]
     private var lastRefresh: [String: Date] = [:]
+    /// clients already used per video (for the client switch)
+    private var tried: [String: Set<String>] = [:]
+    private static let clients = ["ANDROID_VR", "ANDROID", "IOS"]
+    /// Test hook (stream test): pretend YouTube refuses this client from this byte on
+    var testRefuse: ((String, Int) -> Bool)?
     private let session: URLSession
     // Preloaded segments (path -> bytes), only accessed on `queue`
     private var cache: [String: Data] = [:]
@@ -233,11 +245,8 @@ final class LocalProxy {
     private func fetch(_ key: String, from lo: Int, to hi: Int, attempt: Int,
                        done: @escaping (Data?, Int) -> Void) {
         guard let s = stream(key) else { return done(nil, 404) }
-        var req = URLRequest(url: s.url)
-        req.setValue("bytes=\(lo)-\(hi)", forHTTPHeaderField: "Range")
-        session.dataTask(with: req) { [weak self] data, response, error in
+        let finished: (Data?, Int, Error?) -> Void = { [weak self] data, code, error in
             guard let self = self else { return }
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let want = hi - lo + 1
             if let data = data, code == 206, data.count == want {
                 return self.queue.async { done(data, code) }
@@ -247,21 +256,33 @@ final class LocalProxy {
                 return self.queue.async { done(data.subdata(in: lo..<(hi + 1)), 206) }
             }
             let why = code > 0 ? "HTTP \(code)" : (error?.localizedDescription ?? "keine Antwort")
-            guard attempt < 3 else {
-                self.onLog?("Stück bei Byte \(lo) (itag \(s.itag)): \(why) – aufgegeben")
+            guard attempt < 6 else {
+                self.onLog?("Stück bei Byte \(lo) (itag \(s.itag), \(s.client)): \(why) – aufgegeben")
                 return self.queue.async { done(nil, code) }
             }
-            self.onLog?("Stück bei Byte \(lo) (itag \(s.itag)): \(why) → neue Adresse")
             let retry = {
-                self.queue.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 1)) {
+                self.queue.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.5)) {
                     self.fetch(key, from: lo, to: hi, attempt: attempt + 1, done: done)
                 }
             }
             if code == 0 && attempt == 0 {
-                retry()          // network hiccup: just try again
-            } else {
+                self.onLog?("Stück bei Byte \(lo) (itag \(s.itag)): \(why) → nochmal")
+                retry()                                     // network hiccup: just try again
+            } else if attempt % 2 == 0 {
+                self.onLog?("Stück bei Byte \(lo) (itag \(s.itag), \(s.client)): \(why) → neue Adresse")
                 self.refresh(s.videoId, client: s.client) { _ in retry() }
+            } else {
+                self.onLog?("Stück bei Byte \(lo) (itag \(s.itag), \(s.client)): \(why) → anderer Client")
+                self.switchClient(s.videoId, from: s.client) { _ in retry() }
             }
+        }
+        if let refuse = testRefuse, refuse(s.client, lo) {
+            return finished(nil, 403, nil)
+        }
+        var req = URLRequest(url: s.url)
+        req.setValue("bytes=\(lo)-\(hi)", forHTTPHeaderField: "Range")
+        session.dataTask(with: req) { data, response, error in
+            finished(data, (response as? HTTPURLResponse)?.statusCode ?? 0, error)
         }.resume()
     }
 
@@ -284,14 +305,83 @@ final class LocalProxy {
             guard let self = self else { return }
             self.lock.lock()
             for (key, s) in self.streams where s.videoId == videoId && s.client == client {
-                if let u = urls[s.itag] { self.streams[key]?.url = u }
+                if let u = urls[s.itag], LocalProxy.sameFile(u, s.url) { self.streams[key]?.url = u }
             }
             self.lastRefresh[k] = Date()
             let list = self.waiting.removeValue(forKey: k) ?? []
             self.lock.unlock()
-            if urls.isEmpty { self.onLog?("Neue Adressen: keine erhalten") }
+            if urls.isEmpty { self.onLog?("Neue Adressen (\(client)): keine erhalten") }
             for f in list { f(!urls.isEmpty) }
         }
+    }
+
+    /// Moves all tracks of a video to the next client that delivers the same files.
+    private func switchClient(_ videoId: String, from current: String, done: @escaping (Bool) -> Void) {
+        let k = videoId + "|switch"
+        lock.lock()
+        // another segment of this video has already switched away from `current`
+        let onCurrent = streams.values.contains { $0.videoId == videoId && $0.client == current }
+        if !onCurrent {
+            lock.unlock()
+            return done(true)
+        }
+        if waiting[k] != nil {
+            waiting[k]?.append(done)
+            lock.unlock()
+            return
+        }
+        waiting[k] = [done]
+        tried[videoId, default: []].insert(current)
+        lock.unlock()
+        trySwitch(videoId, from: current, k)
+    }
+
+    private func trySwitch(_ videoId: String, from current: String, _ k: String) {
+        lock.lock()
+        let next = LocalProxy.clients.first { !(tried[videoId] ?? []).contains($0) }
+        if let n = next { tried[videoId, default: []].insert(n) }
+        lock.unlock()
+        guard let n = next else {
+            // all clients used: start over with the full list next time
+            lock.lock()
+            tried[videoId] = [current]
+            let list = waiting.removeValue(forKey: k) ?? []
+            lock.unlock()
+            onLog?("Kein weiterer Client liefert dieses Video")
+            for f in list { f(false) }
+            return
+        }
+        InnerTube.shared.streamURLs(videoId, client: n) { [weak self] urls in
+            guard let self = self else { return }
+            self.lock.lock()
+            var moved = 0
+            for (key, s) in self.streams where s.videoId == videoId && s.client == current {
+                if let u = urls[s.itag], LocalProxy.sameFile(u, s.url) {
+                    self.streams[key]?.url = u
+                    self.streams[key]?.client = n
+                    moved += 1
+                }
+            }
+            if moved > 0 { self.lastRefresh[videoId + "|" + n] = Date() }
+            let list = moved > 0 ? (self.waiting.removeValue(forKey: k) ?? []) : []
+            self.lock.unlock()
+            if moved > 0 {
+                self.onLog?("Wechsel zu Client \(n) (\(moved) Spuren)")
+                for f in list { f(true) }
+            } else {
+                self.onLog?("Client \(n): " + (urls.isEmpty ? "abgelehnt" : "andere Dateien"))
+                self.trySwitch(videoId, from: current, k)
+            }
+        }
+    }
+
+    /// Same file on YouTube's side: `lmt` (last modified) must match when both URLs carry it.
+    private static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        func lmt(_ u: URL) -> String? {
+            return URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "lmt" }?.value
+        }
+        guard let x = lmt(a), let y = lmt(b) else { return true }
+        return x == y
     }
 
     private func reply(_ c: NWConnection, status: Int, type: String = "text/plain", body: Data? = nil,

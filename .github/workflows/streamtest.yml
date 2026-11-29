@@ -26,18 +26,16 @@ jobs:
       - name: Android-VR über Proxy
         continue-on-error: true
         run: ./streamtest VR proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
-      - name: Android-VR direkt (ohne Proxy)
+      - name: Simulierte Sperre ab 1 Minute (iOS) → Client-Wechsel
         continue-on-error: true
-        run: ./streamtest VR direct ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
-      - name: iOS über Proxy
-        continue-on-error: true
+        env:
+          REFUSE_AFTER: "6000000"
         run: ./streamtest IOS proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
-      - name: iOS direkt (ohne Proxy)
+      - name: Simulierte Sperre, Video das Android-VR ablehnt (Gangnam Style)
         continue-on-error: true
-        run: ./streamtest IOS direct ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
-      - name: Android-Client über Proxy
-        continue-on-error: true
-        run: ./streamtest ANDROID proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
+        env:
+          REFUSE_AFTER: "6000000"
+        run: ./streamtest IOS proxy 9bZkp7q19f0
       - name: Feste Qualität 720p über Proxy
         continue-on-error: true
         env:
