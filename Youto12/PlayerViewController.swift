@@ -243,9 +243,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     @objc private func storeChanged() {
-        if table.numberOfSections > 0 && table.numberOfRows(inSection: 0) > 0 {
-            table.reloadRows(at: [IndexPath(row: 0, section: 0)], with: .none)
-        }
+        // Always reload completely: the row count can change at the same moment
+        // (loading row disappears) - a partial reload would crash the app.
+        table.reloadData()
     }
 
     // MARK: Hintergrund-Wiedergabe
@@ -355,7 +355,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         cell.onToggleDescription = { [weak self] in
             guard let self = self else { return }
             self.descExpanded.toggle()
-            self.table.reloadRows(at: [IndexPath(row: 0, section: 0)], with: .automatic)
+            self.table.reloadData()
         }
         return cell
     }
