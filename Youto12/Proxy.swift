@@ -1,0 +1,252 @@
+import Foundation
+import Network
+
+/// Local HTTP proxy for YouTube media segments (127.0.0.1, Network.framework, iOS 12).
+///
+/// Why: When AVPlayer loads the googlevideo segments itself, YouTube refuses later parts on the device
+/// (0.0.5: picture stopped at 1:02, 0.0.5.5: from 0:15, after seeking nothing played). Here, the app fetches
+/// every segment itself with URLSession. If YouTube refuses a segment (403 etc.), we fetch fresh stream URLs
+/// in the background and load the same segment again – AVPlayer notices nothing and keeps playing.
+final class LocalProxy {
+    static let shared = LocalProxy()
+
+    private struct Stream {
+        var url: URL
+        let videoId: String
+        let client: String
+        let itag: Int
+        let isAudio: Bool
+    }
+
+    private let queue = DispatchQueue(label: "youto12.proxy")
+    private let lock = NSLock()
+    private var listener: NWListener?
+    private var port: UInt16 = 0
+    private var streams: [String: Stream] = [:]
+    private var waiting: [String: [(Bool) -> Void]] = [:]
+    private var lastRefresh: [String: Date] = [:]
+    private let session: URLSession
+    /// Messages for "Stream-Infos" (called on any thread)
+    var onLog: ((String) -> Void)?
+
+    private init() {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 20
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        c.httpShouldSetCookies = false
+        c.httpCookieAcceptPolicy = .never
+        c.httpMaximumConnectionsPerHost = 6
+        session = URLSession(configuration: c)
+    }
+
+    // MARK: Server
+
+    func start() {
+        queue.async { self.startListener() }
+    }
+
+    private func startListener() {
+        guard listener == nil else { return }
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        params.requiredInterfaceType = .loopback
+        guard let l = try? NWListener(using: params, on: .any) else {
+            queue.asyncAfter(deadline: .now() + 2) { self.startListener() }
+            return
+        }
+        l.stateUpdateHandler = { [weak self, weak l] state in
+            guard let self = self, let l = l else { return }
+            switch state {
+            case .ready:
+                self.lock.lock()
+                self.port = l.port?.rawValue ?? 0
+                self.lock.unlock()
+            case .failed:
+                l.cancel()
+                self.lock.lock()
+                self.port = 0
+                self.lock.unlock()
+                if self.listener === l { self.listener = nil }
+                self.queue.asyncAfter(deadline: .now() + 1) { self.startListener() }
+            default:
+                break
+            }
+        }
+        l.newConnectionHandler = { [weak self] c in self?.accept(c) }
+        listener = l
+        l.start(queue: queue)
+    }
+
+    /// e.g. "http://127.0.0.1:52345", nil while the server is not ready (then AVPlayer loads directly).
+    var baseURL: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return port == 0 ? nil : "http://127.0.0.1:\(port)"
+    }
+
+    /// Registers a track; returns the key used in the segment URLs.
+    func register(url: URL, videoId: String, client: String, itag: Int, isAudio: Bool) -> String {
+        let key = "\(videoId)-\(client)-\(itag)".replacingOccurrences(of: "/", with: "_")
+        lock.lock()
+        streams[key] = Stream(url: url, videoId: videoId, client: client, itag: itag, isAudio: isAudio)
+        if streams.count > 400 { streams = streams.filter { $0.value.videoId == videoId } }
+        lock.unlock()
+        return key
+    }
+
+    private func stream(_ key: String) -> Stream? {
+        lock.lock()
+        defer { lock.unlock() }
+        return streams[key]
+    }
+
+    // MARK: Requests
+
+    private func accept(_ c: NWConnection) {
+        c.start(queue: queue)
+        receive(c, Data())
+    }
+
+    private func receive(_ c: NWConnection, _ buffer: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, complete, error in
+            guard let self = self else { return }
+            var b = buffer
+            if let d = data { b.append(d) }
+            if let end = b.range(of: Data("\r\n\r\n".utf8)) {
+                self.handle(c, String(decoding: b[b.startIndex..<end.lowerBound], as: UTF8.self))
+            } else if complete || error != nil || b.count > 65_536 {
+                c.cancel()
+            } else {
+                self.receive(c, b)
+            }
+        }
+    }
+
+    /// Path: /s/<key>/<start>-<end>  (byte range of the segment in the YouTube file)
+    private func handle(_ c: NWConnection, _ header: String) {
+        let lines = header.components(separatedBy: "\r\n")
+        let first = (lines.first ?? "").components(separatedBy: " ")
+        guard first.count >= 2 else { return reply(c, status: 400) }
+        let method = first[0]
+        let parts = first[1].components(separatedBy: "/")
+        guard parts.count == 4, parts[1] == "s" else { return reply(c, status: 404) }
+        let key = parts[2]
+        let se = parts[3].components(separatedBy: "-").compactMap { Int($0) }
+        guard se.count == 2, se[1] >= se[0], let s = stream(key) else { return reply(c, status: 404) }
+        let start = se[0], end = se[1]
+        let total = end - start + 1
+
+        // Range from AVPlayer refers to the segment itself (0 = first byte of the segment)
+        var lo = 0, hi = total - 1, partial = false
+        for l in lines.dropFirst() where l.lowercased().hasPrefix("range:") {
+            let v = l.dropFirst(6).trimmingCharacters(in: .whitespaces).lowercased()
+            guard v.hasPrefix("bytes=") else { continue }
+            let r = v.dropFirst(6).components(separatedBy: "-")
+            if r.count == 2, let a = Int(r[0]) {
+                lo = min(a, total - 1)
+                if let b = Int(r[1]) { hi = min(b, total - 1) }
+                partial = true
+            }
+        }
+        guard hi >= lo else { return reply(c, status: 416) }
+        let type = s.isAudio ? "audio/mp4" : "video/mp4"
+        if method == "HEAD" {
+            return reply(c, status: partial ? 206 : 200, type: type, body: nil, length: hi - lo + 1,
+                         range: partial ? (lo, hi, total) : nil)
+        }
+        fetch(key, from: start + lo, to: start + hi, attempt: 0) { [weak self] data, code in
+            guard let self = self else { return }
+            if let data = data {
+                self.reply(c, status: partial ? 206 : 200, type: type, body: data, length: data.count,
+                           range: partial ? (lo, lo + data.count - 1, total) : nil)
+            } else {
+                self.reply(c, status: code >= 400 ? code : 502)
+            }
+        }
+    }
+
+    private func fetch(_ key: String, from lo: Int, to hi: Int, attempt: Int,
+                       done: @escaping (Data?, Int) -> Void) {
+        guard let s = stream(key) else { return done(nil, 404) }
+        var req = URLRequest(url: s.url)
+        req.setValue("bytes=\(lo)-\(hi)", forHTTPHeaderField: "Range")
+        session.dataTask(with: req) { [weak self] data, response, error in
+            guard let self = self else { return }
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let want = hi - lo + 1
+            if let data = data, code == 206, data.count == want {
+                return self.queue.async { done(data, code) }
+            }
+            if let data = data, code == 200, data.count > hi {
+                // server ignored the range: cut it out ourselves
+                return self.queue.async { done(data.subdata(in: lo..<(hi + 1)), 206) }
+            }
+            let why = code > 0 ? "HTTP \(code)" : (error?.localizedDescription ?? "keine Antwort")
+            guard attempt < 3 else {
+                self.onLog?("Stück bei Byte \(lo) (itag \(s.itag)): \(why) – aufgegeben")
+                return self.queue.async { done(nil, code) }
+            }
+            self.onLog?("Stück bei Byte \(lo) (itag \(s.itag)): \(why) → neue Adresse")
+            let retry = {
+                self.queue.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 1)) {
+                    self.fetch(key, from: lo, to: hi, attempt: attempt + 1, done: done)
+                }
+            }
+            if code == 0 && attempt == 0 {
+                retry()          // network hiccup: just try again
+            } else {
+                self.refresh(s.videoId, client: s.client) { _ in retry() }
+            }
+        }.resume()
+    }
+
+    /// Fetches fresh stream URLs for all tracks of a video (several waiting segments share one request).
+    private func refresh(_ videoId: String, client: String, done: @escaping (Bool) -> Void) {
+        let k = videoId + "|" + client
+        lock.lock()
+        if let t = lastRefresh[k], Date().timeIntervalSince(t) < 4 {
+            lock.unlock()
+            return done(true)           // URLs are brand-new already
+        }
+        if waiting[k] != nil {
+            waiting[k]?.append(done)
+            lock.unlock()
+            return
+        }
+        waiting[k] = [done]
+        lock.unlock()
+        InnerTube.shared.streamURLs(videoId, client: client) { [weak self] urls in
+            guard let self = self else { return }
+            self.lock.lock()
+            for (key, s) in self.streams where s.videoId == videoId && s.client == client {
+                if let u = urls[s.itag] { self.streams[key]?.url = u }
+            }
+            self.lastRefresh[k] = Date()
+            let list = self.waiting.removeValue(forKey: k) ?? []
+            self.lock.unlock()
+            if urls.isEmpty { self.onLog?("Neue Adressen: keine erhalten") }
+            for f in list { f(!urls.isEmpty) }
+        }
+    }
+
+    private func reply(_ c: NWConnection, status: Int, type: String = "text/plain", body: Data? = nil,
+                       length: Int = 0, range: (Int, Int, Int)? = nil) {
+        let text: String
+        switch status {
+        case 200: text = "OK"
+        case 206: text = "Partial Content"
+        case 404: text = "Not Found"
+        case 416: text = "Range Not Satisfiable"
+        default: text = "Error"
+        }
+        var head = "HTTP/1.1 \(status) \(text)\r\n"
+        head += "Content-Type: \(type)\r\n"
+        head += "Content-Length: \(status < 300 ? length : 0)\r\n"
+        head += "Accept-Ranges: bytes\r\n"
+        if let r = range { head += "Content-Range: bytes \(r.0)-\(r.1)/\(r.2)\r\n" }
+        head += "Connection: close\r\n\r\n"
+        var out = Data(head.utf8)
+        if status < 300, let b = body { out.append(b) }
+        c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
+    }
+}

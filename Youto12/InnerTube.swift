@@ -725,7 +725,7 @@ final class InnerTube {
                         return
                     }
                 } else if !d.dash.isEmpty {
-                    DashHLS.build(d.dash, session: self.session) { master in
+                    DashHLS.build(d.dash, session: self.session, videoId: id, client: "ANDROID_VR") { master in
                         if let m = master {
                             d.master = m
                             d.sourceName = "Eigenes HLS (Android-VR-Client, ohne PO-Token)"
@@ -772,7 +772,7 @@ final class InnerTube {
                             return
                         }
                     } else if !d.dash.isEmpty {
-                        DashHLS.build(d.dash, session: self.session) { master in
+                        DashHLS.build(d.dash, session: self.session, videoId: id, client: "ANDROID") { master in
                             if let m = master {
                                 d.master = m
                                 d.sourceName = "Eigenes HLS (Android-Client)"
@@ -788,6 +788,24 @@ final class InnerTube {
                 reason = e.localizedDescription
             }
             finish(.failure(APIError.message("Android: " + reason)))
+        }
+    }
+
+    /// Fresh stream URLs (itag → URL) of one client, for the local proxy when YouTube refuses a segment.
+    func streamURLs(_ id: String, client: String, done: @escaping ([Int: URL]) -> Void) {
+        let c: Client
+        switch client {
+        case "ANDROID_VR": c = androidVR
+        case "ANDROID": c = android
+        default: c = ios
+        }
+        let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
+        post("player", c, body) { r in
+            var out: [Int: URL] = [:]
+            if case .success(let j) = r, InnerTube.unplayableReason(j) == nil, let d = InnerTube.parsePlayer(j, id: id) {
+                for f in d.dash { out[f.itag] = f.url }
+            }
+            done(out)
         }
     }
 
@@ -843,7 +861,7 @@ final class InnerTube {
                 done(d)
                 return
             }
-            DashHLS.build(d.dash, session: self.session) { master in
+            DashHLS.build(d.dash, session: self.session, videoId: d.video.videoId, client: "IOS") { master in
                 var out = d
                 out.master = master
                 if master != nil { out.sourceName = "Eigenes HLS aus DASH-Spuren" }

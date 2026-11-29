@@ -111,6 +111,10 @@ final class PlayerManager: NSObject {
     private var recovering = false
     /// HTTP 403 seen: reload even if the audio keeps playing (video image is already black then)
     private var forceRecovery = false
+    /// Recent HTTP 403 entries; AVPlayer also logs 403s it recovers from by itself, so only act on repeats
+    private var forbiddenTimes: [Date] = []
+    private var lastForced: Date?
+    private var forcedCount = 0
     private var recoveries = 0
     private var recoveryWork: DispatchWorkItem?
     private var statusObservation: NSKeyValueObservation?
@@ -128,6 +132,13 @@ final class PlayerManager: NSObject {
     private override init() {
         super.init()
         setupRemoteCommands()
+        LocalProxy.shared.onLog = { [weak self] line in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.errorLog.append(line)
+                if self.errorLog.count > 30 { self.errorLog.removeFirst(self.errorLog.count - 30) }
+            }
+        }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 1),
                                                       queue: .main) { [weak self] _ in
             self?.saveProgress()
@@ -155,7 +166,11 @@ final class PlayerManager: NSObject {
         if !isRecovery {
             recoveries = 0
             errorLog = []
+            forcedCount = 0
+            lastForced = nil
         }
+        forbiddenTimes = []
+        forceRecovery = false
         recoveryWork?.cancel()
         saveProgress()
         current = d
@@ -240,7 +255,15 @@ final class PlayerManager: NSObject {
         DispatchQueue.main.async {
             self.errorLog.append(line)
             if self.errorLog.count > 30 { self.errorLog.removeFirst(self.errorLog.count - 30) }
-            if forbidden, item == self.player.currentItem {
+            guard forbidden, item == self.player.currentItem, self.player.rate > 0 else { return }
+            let now = Date()
+            self.forbiddenTimes = self.forbiddenTimes.filter { now.timeIntervalSince($0) < 15 } + [now]
+            // only if YouTube keeps refusing (3x in 15 s), at most every 30 s and 5x per video
+            let calm = self.lastForced.map { now.timeIntervalSince($0) > 30 } ?? true
+            if self.forbiddenTimes.count >= 3 && calm && self.forcedCount < 5 {
+                self.forbiddenTimes = []
+                self.lastForced = now
+                self.forcedCount += 1
                 self.forceRecovery = true
                 self.scheduleRecovery(after: 1)
             }
@@ -258,6 +281,12 @@ final class PlayerManager: NSObject {
     /// Fetches fresh stream URLs and continues at the same position.
     private func recover() {
         guard let d = current, !recovering else { return }
+        let failed = player.currentItem?.status == .failed
+        // paused by the user (rate 0): never reload or start playing again by ourselves
+        if player.rate == 0 && !failed {
+            forceRecovery = false
+            return
+        }
         if player.timeControlStatus == .playing && !forceRecovery { return }
         forceRecovery = false
         guard recoveries < 40 else {

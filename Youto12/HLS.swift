@@ -138,7 +138,10 @@ struct DashFormat {
 enum DashHLS {
     private static let scheme = HLSLoader.scheme
 
-    static func build(_ formats: [DashFormat], session: URLSession, done: @escaping (HLSMaster?) -> Void) {
+    /// `videoId`/`client`: for the local proxy, which fetches fresh URLs when YouTube refuses a segment.
+    static func build(_ formats: [DashFormat], session: URLSession, videoId: String, client: String,
+                      done: @escaping (HLSMaster?) -> Void) {
+        let proxy = LocalProxy.shared.baseURL
         let videos = formats.filter { !$0.isAudio && $0.codecs.hasPrefix("avc1") }
         let audio = formats.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }
             .sorted { $0.bitrate > $1.bitrate }.first
@@ -161,7 +164,13 @@ enum DashHLS {
             group.enter()
             segments(f, session: session) { segs in
                 if let segs = segs, !segs.isEmpty {
-                    let text = mediaPlaylist(f, segs)
+                    var base: String?
+                    if let p = proxy {
+                        let key = LocalProxy.shared.register(url: f.url, videoId: videoId, client: client,
+                                                             itag: f.itag, isAudio: f.isAudio)
+                        base = p + "/s/" + key
+                    }
+                    let text = mediaPlaylist(f, segs, proxy: base)
                     lock.lock()
                     playlists[f.itag] = text
                     lock.unlock()
@@ -262,7 +271,9 @@ enum DashHLS {
         return out
     }
 
-    private static func mediaPlaylist(_ f: DashFormat, _ segs: [Segment]) -> String {
+    /// With `proxy` (e.g. http://127.0.0.1:port/s/key), every segment gets its own local URL
+    /// "<proxy>/<start>-<end>"; without it, AVPlayer loads byte ranges from YouTube directly.
+    private static func mediaPlaylist(_ f: DashFormat, _ segs: [Segment], proxy: String?) -> String {
         let target = Int((segs.map { $0.duration }.max() ?? 5).rounded(.up))
         let url = f.url.absoluteString
         var lines = [
@@ -272,12 +283,20 @@ enum DashHLS {
             "#EXT-X-MEDIA-SEQUENCE:0",
             "#EXT-X-PLAYLIST-TYPE:VOD",
             "#EXT-X-INDEPENDENT-SEGMENTS",
-            "#EXT-X-MAP:URI=\"\(url)\",BYTERANGE=\"\(f.initEnd + 1)@0\""
         ]
-        for s in segs {
-            lines.append(String(format: "#EXTINF:%.3f,", s.duration))
-            lines.append("#EXT-X-BYTERANGE:\(s.size)@\(s.offset)")
-            lines.append(url)
+        if let p = proxy {
+            lines.append("#EXT-X-MAP:URI=\"\(p)/0-\(f.initEnd)\"")
+            for s in segs {
+                lines.append(String(format: "#EXTINF:%.3f,", s.duration))
+                lines.append("\(p)/\(s.offset)-\(s.offset + s.size - 1)")
+            }
+        } else {
+            lines.append("#EXT-X-MAP:URI=\"\(url)\",BYTERANGE=\"\(f.initEnd + 1)@0\"")
+            for s in segs {
+                lines.append(String(format: "#EXTINF:%.3f,", s.duration))
+                lines.append("#EXT-X-BYTERANGE:\(s.size)@\(s.offset)")
+                lines.append(url)
+            }
         }
         lines.append("#EXT-X-ENDLIST")
         return lines.joined(separator: "\n") + "\n"

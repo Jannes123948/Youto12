@@ -4,7 +4,7 @@ root = sys.argv[1]
 srcs = ["AppDelegate", "Settings", "Theme", "Icons", "Models", "InnerTube", "HLS", "Store", "ImageLoader", "Fmt",
         "PlayerManager", "Cells", "VideoListViewController", "HomeViewController", "SearchViewController",
         "SubscriptionsViewController", "LibraryViewController", "ChannelViewController", "PlayerViewController",
-        "SettingsViewController", "ShortsViewController", "Account", "Sheets", "Feed", "VideoInfoCell"]
+        "SettingsViewController", "ShortsViewController", "Account", "Sheets", "Feed", "VideoInfoCell", "Proxy"]
 
 
 def fid(n): return "A1F0000000000000000%05d" % n
