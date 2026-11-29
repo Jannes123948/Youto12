@@ -890,7 +890,13 @@ final class InnerTube {
         if let f = formats.first(where: { ($0["itag"] as? Int) == 18 }), let s = f["url"] as? String {
             d.muxedURL = URL(string: s)
         }
-        let adaptive = (sd?["adaptiveFormats"] as? [JSONDict]) ?? []
+        var adaptive = (sd?["adaptiveFormats"] as? [JSONDict]) ?? []
+        // Shorts carry extra audio variants of the same itag (xtags: drc = compressed, vb = voice boost).
+        // Keep only the plain track when there is one.
+        let isAudio: (JSONDict) -> Bool = { (($0["mimeType"] as? String) ?? "").hasPrefix("audio") }
+        if adaptive.contains(where: { isAudio($0) && $0["xtags"] == nil }) {
+            adaptive = adaptive.filter { !isAudio($0) || $0["xtags"] == nil || $0["audioTrack"] != nil }
+        }
         let audio = adaptive
             .filter { (($0["mimeType"] as? String) ?? "").hasPrefix("audio/mp4") && $0["url"] is String }
             .sorted { (($0["bitrate"] as? Int) ?? 0) > (($1["bitrate"] as? Int) ?? 0) }

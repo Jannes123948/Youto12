@@ -206,6 +206,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private var statusObservation: NSKeyValueObservation?
     private var playingObservation: NSKeyValueObservation?
     private var attemptLog: [String] = []
+    private var loadToken = 0
 
     init() {
         mode = .feed
@@ -490,8 +491,18 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private func load(_ i: Int, gen: Int, step: Int) {
         guard i < items.count else { return }
         let v = items[i]
+        loadToken += 1
+        let token = loadToken
+        // Kommt gar keine Antwort, nach 20 s die nächste Quelle versuchen
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self = self, gen == self.generation, token == self.loadToken else { return }
+            self.loadToken += 1
+            self.tryNext(i, gen: gen, step: step, why: "Quelle \(step + 1): keine Antwort (Zeitüberschreitung)")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: timeout)
         let handler: (Result<VideoDetails, Error>) -> Void = { [weak self] r in
-            guard let self = self, gen == self.generation, i < self.items.count else { return }
+            timeout.cancel()
+            guard let self = self, gen == self.generation, token == self.loadToken, i < self.items.count else { return }
             let cell = self.visibleCell(i)
             switch r {
             case .success(let d):
