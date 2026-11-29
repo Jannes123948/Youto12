@@ -207,6 +207,10 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private var playingObservation: NSKeyValueObservation?
     private var attemptLog: [String] = []
     private var loadToken = 0
+    /// Prepared stream data of the next Shorts (player request + playlists), so swiping starts quickly
+    private var prepared: [String: (Date, VideoDetails)] = [:]
+    private var preparing = Set<String>()
+    private static let preloadCount = 4
 
     init() {
         mode = .feed
@@ -526,14 +530,36 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
                 cell?.configure(h, favorite: Store.shared.isFavorite(h.videoId))
                 if step == 0 { Store.shared.addHistory(h) }
                 self.watch(item, i: i, gen: gen, step: step, source: d.sourceName)
+                self.preload(after: i)
             case .failure(let e):
                 self.tryNext(i, gen: gen, step: step, why: e.localizedDescription)
             }
         }
-        if step == 0 {
+        if step == 0, let entry = prepared.removeValue(forKey: v.videoId), Date().timeIntervalSince(entry.0) < 3 * 3600 {
+            DispatchQueue.main.async { handler(.success(entry.1)) }
+        } else if step == 0 {
             InnerTube.shared.player(v.videoId, done: handler)
         } else {
             InnerTube.shared.playerAlternative(v.videoId, step: step, done: handler)
+        }
+    }
+
+    /// Loads the stream data of the next Shorts in advance (only Shorts, at most 4 ahead).
+    private func preload(after i: Int) {
+        let keep = Set(items[max(0, i - 1)..<min(items.count, i + 1 + ShortsViewController.preloadCount)].map { $0.videoId })
+        prepared = prepared.filter { keep.contains($0.key) }
+        guard i + 1 < items.count else { return }
+        for j in (i + 1)...min(i + ShortsViewController.preloadCount, items.count - 1) {
+            let id = items[j].videoId
+            if prepared[id] != nil || preparing.contains(id) { continue }
+            preparing.insert(id)
+            InnerTube.shared.player(id) { [weak self] r in
+                guard let self = self else { return }
+                self.preparing.remove(id)
+                if case .success(let d) = r, d.master != nil || d.muxedURL != nil {
+                    self.prepared[id] = (Date(), d)
+                }
+            }
         }
     }
 
