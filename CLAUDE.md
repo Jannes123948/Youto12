@@ -96,6 +96,7 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
 | `PlayerManager.swift` | `Streams` (Optionen, gemerkte Qualität, `makeItem`), gemeinsamer `AVPlayer`: Sperrbildschirm, Geschwindigkeit, keine Auto-Sperre, **automatische Wiederaufnahme**, Fehlerlog |
 | `InnerTube.swift` | JSON-Helfer `J`, `Parser`, `RSSParser`, Client (search, channel, feed, popular, forYou, home, next, player, comments, captions, like, accountName, subscribedChannels) |
 | `HLS.swift` | `HLSMaster`, `DashHLS` (sidx → HLS), `HLSLoader` |
+| `Proxy.swift` | `LocalProxy`: HTTP-Server auf 127.0.0.1 (Network.framework). Eigene DASH-HLS-Segmente laufen darüber (`/s/<key>/<start>-<end>`), die App lädt per URLSession; bei 403 frische URLs (`InnerTube.streamURLs`) und dasselbe Stück erneut |
 | `Account.swift` | Keychain, `Account` (Cookies, SAPISIDHASH), `LoginViewController` |
 | `ShortsViewController.swift` | Vertikaler Shorts-Player (Tab: Entdecken/Abos; aus Listen: feste Liste), eigener AVPlayer mit Schleife |
 | `VideoListViewController.swift` | Basis für Listen (große Kacheln oder kompakt, Shorts-Reihe, Paging, Pull-to-Refresh, Swipe) |
@@ -118,3 +119,5 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   neu laden; Shorts: Ersatzkette Android-Client HLS → MP4 360p, Fehlerliste statt endlosem Laden; Anmeldung mit echter
   iOS-Kennung + Knopf „Ansicht“ (PC-Firefox / Mac-Safari). Echtes YouTube-Logo abgelehnt (Marke).
 - **0.0.5.6**: Shorts: normale Tonspur statt drc/vb-Variante (`xtags`), 20 s Zeitlimit je Quelle.
+- **nach 0.0.5.6** (main): Shorts: nächste 4 vorladen; lokaler Proxy für Segmente (Abbruch bei 0:15/1:02, Vorspulen);
+  Neulade-Kreislauf alle 5 s behoben (Neuladen nur ohne Nutzer-Pause, 403 erst bei 3× in 15 s).
