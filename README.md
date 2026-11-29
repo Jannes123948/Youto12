@@ -7,17 +7,18 @@ YouTube direkt an (interne InnerTube-API), es ist kein Server dazwischen.
 
 ## Funktionen
 
-- **Start**: „Für dich“ (ähnliche Videos zu deinem Verlauf), beliebte Videos der Woche aus Musik, Gaming, News und Sport
-- **Shorts**: vertikal wischen, Endlosschleife, Antippen pausiert. „Entdecken“ zeigt Shorts zu vielen Themen,
-  „Abos“ die Shorts deiner Kanäle
-- **Suche** nach Videos, Shorts und Kanälen, mit Suchverlauf und Nachladen beim Scrollen
-- **Wiedergabe** mit dem nativen iOS-Player über HLS: Auto-Qualität oder fest 144p bis 1080p, „360p (MP4)“,
-  „Nur Audio“, Weiterschauen an der letzten Stelle, ähnliche Videos, Beschreibung, Teilen
-- **Hintergrund-Wiedergabe** mit Steuerung im Sperrbildschirm und Kontrollzentrum (±15 s, Position)
-- **Bild-in-Bild** auf dem iPad
-- **Lokale Abos**: Kanäle abonnieren, Feed „Neueste“; Kanalseite mit Videos und Shorts
-- **Mediathek**: Verlauf (mit Fortschrittsbalken) und Favoriten; ⚙ öffnet die Einstellungen
-- Wischgesten in Listen: links für Favorit, rechts für den Kanal
+- **Start**: große Vorschaubilder, Kategorie-Chips (Alle, Musik, Gaming, News, Sport …), Shorts-Reihe;
+  „Alle“ ist personalisiert (angemeldet: deine Startseite, sonst ähnlich zu deinem Verlauf)
+- **Mini-Player**: Video mit ⌄ oder Wischen nach unten verkleinern und weiter stöbern; Tippen vergrößert wieder
+- **Video-Seite**: Kanal + Abonnieren, Mag ich, Teilen, Speichern, Beschreibung und Kommentare als Panel von unten,
+  ähnliche Videos
+- **⚙ im Video**: Qualität (Auto, 144p … 1080p60, Nur Audio; wird für die nächsten Videos gemerkt),
+  Wiedergabegeschwindigkeit, Untertitel, Stream-Infos
+- **Shorts**: vertikal wischen, Endlosschleife; „Entdecken“ und „Abos“
+- **Suche** (🔍 oben) nach Videos, Shorts und Kanälen
+- **Hintergrund-Wiedergabe** mit Steuerung im Sperrbildschirm; Bild-in-Bild auf dem iPad
+- **Abos** lokal oder von deinem YouTube-Konto übernommen; **Mediathek** mit Verlauf und Gespeichertem
+- **Anmeldung mit Google** (optional) für personalisierte Videos und Shorts
 
 > Hinweise
 > - Ohne Konto gibt es keine personalisierte YouTube-Startseite. „Für dich“ wird deshalb aus deinem Verlauf berechnet.

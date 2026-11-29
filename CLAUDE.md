@@ -4,33 +4,60 @@ YouTube-Client für **iOS 12+** (UIKit, Swift 5). Datenquelle: **InnerTube** (Yo
 Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 
 - Repo (privat): https://github.com/Jannes123948/Youto12
-- Releases: `v0.0.1` (Invidious), `v0.0.2` (InnerTube + Shorts), `v0.0.3` (DASH→HLS), `v0.0.4` (aktuell, Anmeldung, Qualitätsstufen, Hintergrund-Fix), jeweils mit unsignierter `Youto12.ipa`
+- Releases: `v0.0.1` (Invidious), `v0.0.2` (InnerTube + Shorts), `v0.0.3` (DASH→HLS), `v0.0.4` (Anmeldung,
+  Qualitätsstufen, Hintergrund-Fix), `v0.0.5` (aktuell, neue Oberfläche mit Mini-Player), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
 - Git-Identität im Repo: `user.name = Jannes123948`, E-Mail = GitHub-**noreply**-Adresse (niemals die private Mail).
 - Commit-Nachrichten über Datei (`git commit -F`), weil PowerShell 5.1 Anführungszeichen zerlegt.
+- Größere Python-Patches als Datei im Scratchpad ablegen und ausführen (Heredocs mit „“-Zeichen brachen in Bash ab).
+
+## Wünsche des Nutzers (Stand 0.0.5)
+
+- Aussehen **wie eine typische Video-App** (Feed mit großen Kacheln, Chips, Mini-Player, Video-Seite mit Knopfreihe,
+  Untermenüs von unten). **Keine 1:1-Kopie** von YouTube (kein YouTube-Logo/-Icon, eigenes Logo „Youto12“, roter Kreis mit Play).
+- Qualität im Video hinter **⚙** (Untermenüs Qualität / Geschwindigkeit / Untertitel); gewählte Qualität **wird gemerkt**
+  (`Settings.lastQualityLabel`).
+- Qualitätsstufen wie bei YouTube: 144p, 240p, 360p, 480p, 720p60, 1080p60 (nur was das Video hat).
+- Keine abgeschnittenen Knopftexte (Knöpfe immer in Textbreite, Reihen scrollbar – nie `fillEqually`).
+- Shorts, Anmeldung mit Google für personalisierte Videos/Shorts, Hintergrund-Wiedergabe.
+- Version gibt der Nutzer vor; nach jedem Release CLAUDE.md und Memory aktualisieren.
 
 ## Datenquelle (InnerTube, `InnerTube.swift`)
 
 Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (HTTP 403, Stand 11/2026). Deshalb jetzt direkt:
-- **WEB-Client** (`clientVersion 2.20251120.01.00`) für `search`, `browse` (Kanal-Tabs), `next` (ähnliche Videos, Kanal-Avatar).
+- **WEB-Client** (`clientVersion 2.20251120.01.00`) für `search`, `browse` (Kanal-Tabs, Startseite, Abos), `next`
+  (ähnliche Videos, Kanal-Avatar, Likes `likeButtonViewModel.title`, Kommentar-Token `itemSectionRenderer` mit
+  `sectionIdentifier == "comment-item-section"`). Kommentare: `next` mit Token → `commentEntityPayload`
+  (`properties.content`, `author.displayName/avatarThumbnailUrl`, `toolbar.likeCountNotliked/replyCount`), nächste Seite =
+  letzter `continuationItemRenderer` in `onResponseReceivedEndpoints`.
   Antworten generisch parsen (`Parser.items`): `videoRenderer`, `lockupViewModel` (neues Layout), `shortsLockupViewModel`,
-  `reelItemRenderer`, `channelRenderer`, `continuationItemRenderer` → Token.
-- **Player:** **IOS-Client** (20.10.4) liefert `hlsManifestUrl` ohne Signatur/PO-Token (getestet). Fallback **ANDROID_VR**
-  (1.62.27) mit MP4 itag 18 + Audio itag 140. Stream-URLs sind an die IP des Geräts gebunden, deshalb holt das Gerät sie selbst.
+  `reelItemRenderer`, `channelRenderer`/`gridChannelRenderer`, `continuationItemRenderer` → Token. Kanalbilder:
+  `channelThumbnailSupportedRenderers` bzw. `avatarViewModel` im Lockup.
+- **Player:** **IOS-Client** (20.10.4). Untertitel: `captions.playerCaptionsTracklistRenderer.captionTracks[].baseUrl`
+  + `&fmt=json3` (events/segs), eigene Anzeige im `contentOverlayView` (funktioniert auch im Vollbild).
 - **Wichtig:** Der IOS-Client liefert bei Shorts **und** auf dem Gerät oft auch bei Videos **kein** `hlsManifestUrl`,
-  sondern nur `adaptiveFormats` (fMP4 mit `initRange`/`indexRange`). ANDROID_VR verlangt dann oft eine Bot-Prüfung.
+  sondern nur `adaptiveFormats` (fMP4 mit `initRange`/`indexRange`). ANDROID_VR verlangt oft eine Bot-Prüfung.
   Deshalb `DashHLS` (in `HLS.swift`): sidx jeder Spur per Range-Request lesen, daraus fMP4-HLS mit `#EXT-X-MAP` +
-  `#EXT-X-BYTERANGE` bauen (avc1-Spuren + Standard-Audio 140, `audioTrack.audioIsDefault`). Reihenfolge in `player()`:
-  YouTube-HLS → eigenes HLS aus DASH → ANDROID_VR.
-- **HLS** (`HLS.swift`): Master enthält avc1 **und** VP9. iOS 12 kann kein VP9, deshalb filtert `HLSMaster` auf avc1.
-  Feste Qualität = Master mit nur dieser Auflösung, ausgeliefert über `HLSLoader` (AVAssetResourceLoader, Schema `youto12hls`).
+  `#EXT-X-BYTERANGE` bauen (avc1-Spuren je Qualitätsstufe + Standard-Audio, `audioTrack.audioIsDefault`).
+  Reihenfolge in `player()`: YouTube-HLS → eigenes HLS aus DASH → ANDROID_VR. `Settings.streamSource` kann das erzwingen.
+- **Offenes Problem (0.0.4):** Beim Nutzer stoppten **alle Videos genau bei 1:02**. Von Windows aus ließen sich alle Segmente
+  laden (auch zeitversetzt über 2 Minuten) → nicht reproduzierbar. Vermutung: YouTube sperrt ohne PO-Token ab ~1 Minute
+  (gerät-/IP-abhängig). 0.0.5: automatische Wiederaufnahme in `PlayerManager` (Stall/Fehler → frische URLs, gleiche
+  Position, max. 40×), Fehlerlog unter ⚙ → „Stream-Infos“, Stream-Quelle umschaltbar. **Rückmeldung abwarten** (welche
+  Quelle funktioniert, was steht in Stream-Infos). Nächste Idee falls nötig: PO-Token (BotGuard) – aufwendig.
+- **HLS** (`HLS.swift`): YouTube-Master enthält avc1 **und** VP9. iOS 12 kann kein VP9 → `HLSMaster` filtert auf avc1.
+  Feste Qualität = Master nur mit dieser Stufe (`playlist(label:)`), ausgeliefert über `HLSLoader`
+  (AVAssetResourceLoader, Schema `youto12hls`, Host `dash` für eigene Media-Playlists).
 - **Abo-Feed:** RSS `feeds/videos.xml?channel_id=` (genaues Datum, Shorts erkennbar an `/shorts/`-Link), 10 Minuten Cache.
 - Suchparameter: Videos `EgIQAQ%3D%3D`, Shorts `EgIQCQ%3D%3D`, Kanäle `EgIQAg%3D%3D`, beliebt/Woche `CAMSBAgDEAE=`;
   Kanal-Tabs: Videos `EgZ2aWRlb3PyBgQKAjoA`, Shorts `EgZzaG9ydHPyBgUKA5oBAA%3D%3D`.
-- Startseite ohne Login und `FEtrending` liefern nichts bzw. HTTP 400. Deshalb „Für dich“ = ähnliche Videos zu den
-  letzten 4 Verlaufseinträgen, Kategorien = Suche „beliebt diese Woche“.
+- Ohne Login: Startseite `FEwhat_to_watch` leer, `FEtrending` HTTP 400 → „Alle“ = ähnliche Videos zu den letzten 4
+  Verlaufseinträgen, Kategorien = Suche „beliebt diese Woche“. Mit Login: `FEwhat_to_watch` (Shorts daraus für die Shorts-Reihe).
+- **Anmeldung** (`Account.swift`): WKWebView-Login (Safari-UA), YouTube-Cookies im Schlüsselbund, WEB-Anfragen mit
+  `Cookie` + `SAPISIDHASH`/`SAPISID1PHASH`/`SAPISID3PHASH`; Alternative „Cookies einfügen“. Like: `like/like`,
+  `like/removelike`. Abo-Import: `FEchannels`. **Mit echtem Konto ungetestet.**
 - Bricht etwas: zuerst die Client-Versionen erhöhen und die Renderer-Namen prüfen (mit Python gegen die API testen).
 
 ## Harte Einschränkungen (iOS 12)
@@ -39,7 +66,9 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
 - Keine `.systemBackground`-Farben usw. (iOS 13), sondern eigene Farben in `Theme.swift` (dunkles Design).
 - Icons werden mit `UIBezierPath` in `Icons.swift` gezeichnet.
 - Deployment Target 12.0, iPhone + iPad (`TARGETED_DEVICE_FAMILY = "1,2"`, nötig für Bild-in-Bild auf dem iPad), arm64.
-- Action Sheets immer über `presentSheet(_:from:)` (Popover-Quelle fürs iPad).
+- Menüs als `BottomSheetController` (`presentMenu`, `presentSheet`), nicht `UIAlertController.actionSheet`.
+- Eigenschaftsnamen, die UIKit (iOS 18 SDK) schon hat, vermeiden (z. B. `tab` auf UIViewController).
+- **Tabellen nie teilweise aktualisieren** (`reloadRows`), wenn sich die Zeilenzahl gleichzeitig ändern kann → Absturz (0.0.3).
 
 ## Build & Release
 
@@ -55,32 +84,29 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
 
 | Datei | Inhalt |
 |---|---|
-| `AppDelegate.swift` | Audio-Session `.playback`, `MainTabBarController` (Start, Shorts, Suche, Abos, Mediathek) |
-| `Settings.swift` | UserDefaults: Region (`gl`), Qualität, Hintergrund, Verlauf; Notifications |
-| `Models.swift` | `Video` (Codable, mit `isShort`), `VideoDetails`, `ChannelInfo`, `VideoPage`, `SearchPage` |
-| `InnerTube.swift` | JSON-Helfer `J`, `Parser`, `RSSParser`, Client (search, channel, feed, popular, forYou, next, player, videoDetails) |
-| `HLS.swift` | `HLSMaster` (avc1-Filter, Qualitäten), `HLSLoader` |
+| `AppDelegate.swift` | Audio-Session; `MainTabBarController` (Start, Shorts, Abos, Mediathek) ist **Gastgeber des Players**: `play(_:)`, `setMini(_:animated:)`, `closePlayer()`, `minimizeAndPush(_:)`; Mini-Player 60 pt über der Tab-Leiste, `additionalSafeAreaInsets` |
+| `PlayerViewController.swift` | Video-Seite (Kind des Tab-Controllers, Frame-Layout): Leiste ⌄/⚙, `AVPlayerViewController`, Untertitel, Mini-Modus, ⚙-Menü, Infos, ähnliche Videos, Hintergrund-Wiedergabe |
+| `VideoInfoCell.swift` | Titel, Kanalzeile, Knopfreihe (Mag ich, Teilen, Speichern, Qualität), Beschreibungs- und Kommentar-Karte |
+| `Sheets.swift` | `BottomSheetController`, `MenuViewController`/`MenuEntry` (mit Untermenüs), `DescriptionViewController`, `CommentsViewController` |
+| `Feed.swift` | `BrandView` (Logo), `installTopBar`, `showVideoMenu` (⋮), `ChipBar`, `FeedCell` (große Kachel), `ShortsShelfCell`/`ShortCardCell` |
+| `PlayerManager.swift` | `Streams` (Optionen, gemerkte Qualität, `makeItem`), gemeinsamer `AVPlayer`: Sperrbildschirm, Geschwindigkeit, keine Auto-Sperre, **automatische Wiederaufnahme**, Fehlerlog |
+| `InnerTube.swift` | JSON-Helfer `J`, `Parser`, `RSSParser`, Client (search, channel, feed, popular, forYou, home, next, player, comments, captions, like, accountName, subscribedChannels) |
+| `HLS.swift` | `HLSMaster`, `DashHLS` (sidx → HLS), `HLSLoader` |
+| `Account.swift` | Keychain, `Account` (Cookies, SAPISIDHASH), `LoginViewController` |
 | `ShortsViewController.swift` | Vertikaler Shorts-Player (Tab: Entdecken/Abos; aus Listen: feste Liste), eigener AVPlayer mit Schleife |
-| `Store.swift` | Lokale Abos, Verlauf (+ Position zum Weiterschauen), Favoriten, Suchverlauf |
-| `PlayerManager.swift` | `Streams` (HLS Auto/fest, MP4, Nur Audio; `makeItem`) und ein gemeinsamer `AVPlayer` mit Sperrbildschirm-Steuerung |
-| `PlayerViewController.swift` | `AVPlayerViewController` eingebettet, Info-Zelle, ähnliche Videos; Hintergrund: Player beim Wechsel in den Hintergrund vom Layer trennen |
-| `VideoListViewController.swift` | Basis für Listen (Laden, Paging, Pull-to-Refresh, Swipe-Aktionen) |
-| `Home/Search/Subscriptions/Library/ChannelViewController.swift` | Tabs bzw. Kanalseite |
-| `SettingsViewController.swift` | Einstellungen (erreichbar über ⚙ in der Mediathek) |
-| `Cells.swift` | `VideoCell`, `ChannelCell`, `ChannelHeaderView`, `VideoInfoCell`, `MessageView` |
+| `VideoListViewController.swift` | Basis für Listen (große Kacheln oder kompakt, Shorts-Reihe, Paging, Pull-to-Refresh, Swipe) |
+| `Home/Search/Subscriptions/Library/ChannelViewController.swift` | Start (Chips + Shorts-Reihe), Suche (über 🔍 oben), Abos, Mediathek (kompakt, ⚙ = Einstellungen), Kanal |
+| `SettingsViewController.swift` | Konto, Wiedergabe (Qualität, Hintergrund, Stream-Quelle), Inhalte, Info |
+| `Settings.swift` / `Store.swift` / `Models.swift` / `Cells.swift` / `Theme.swift` / `Icons.swift` / `Fmt.swift` | Einstellungen, lokale Daten, Modelle, kompakte Zellen, Farben/Knöpfe, Vektor-Icons, Formatierung |
 
 ## Verlauf
 
-- **0.0.1**: Erste Version mit Invidious: Start (Trends/Musik/Gaming/Beliebt), Suche (Videos/Kanäle), Player mit
-  Qualitätswahl/Nur Audio/Weiterschauen, Hintergrund-Audio, Bild-in-Bild (iPad), lokale Abos und Feed, Verlauf, Favoriten,
-  Instanz-Auswahl und -Test.
-- **0.0.2**: Umstieg auf InnerTube (Invidious: HTTP 403). HLS bis 1080p mit Qualitätswahl, Shorts-Tab (Entdecken/Abos),
-  Shorts in Suche und auf Kanalseiten, „Für dich“ aus dem Verlauf, Abo-Feed per RSS, Einstellungen in der Mediathek.
-- **0.0.3**: Wiedergabe-Fix („Video kann nicht abgespielt werden“ bei Shorts und Videos): eigenes HLS aus DASH-Spuren,
-  Option „Auto (direkt)“, Nur Audio über HLS; Shorts mit Hochkant-Vorschaubild (`oar2.jpg`) und bildschirmfüllend.
-- **0.0.4**: Hintergrund-Wiedergabe-Fix (Player schon bei `willResignActive` von der Bildschicht trennen, im Hintergrund
-  sofort `play()`, bei `didBecomeActive` wieder anhängen). Qualitätsstufen mit Bildrate (`HLSMaster.label`, z. B. 720p60)
-  + ⚙-Knopf im Video. **Google-Anmeldung** (`Account.swift`): WKWebView-Login (Safari-UA), YouTube-Cookies im Schlüsselbund,
-  WEB-Anfragen mit `Cookie` + `SAPISIDHASH`/`SAPISID1PHASH`/`SAPISID3PHASH`; Alternative: Cookies einfügen.
-  Angemeldet: Start „Für dich“ = `FEwhat_to_watch`, Shorts „Entdecken“ = Shorts aus der Startseite (+ Themen),
-  Abo-Import über `FEchannels`. Ungetestet mit echtem Konto.
+- **0.0.1**: Erste Version mit Invidious.
+- **0.0.2**: Umstieg auf InnerTube (Invidious: HTTP 403). HLS bis 1080p, Shorts-Tab, „Für dich“ aus dem Verlauf, Abo-Feed per RSS.
+- **0.0.3**: Wiedergabe-Fix: eigenes HLS aus DASH-Spuren; Shorts hochkant (`oar2.jpg`) und bildschirmfüllend.
+- **0.0.4**: Hintergrund-Wiedergabe-Fix (Player schon bei `willResignActive` von der Bildschicht trennen), Qualitätsstufen
+  mit Bildrate (z. B. 720p60), Google-Anmeldung, Absturz beim Abspielen behoben (`reloadRows`).
+- **0.0.5**: Neue Oberfläche: Feed mit großen Kacheln, Kategorie-Chips, Shorts-Reihe, eigenes Logo + 🔍 oben, Mini-Player,
+  Video-Seite mit Knopfreihe, Beschreibung und Kommentaren als Panel von unten, ⚙-Menü (Qualität, Geschwindigkeit,
+  Untertitel, Stream-Infos), ⋮-Menü an Videos, Likes (angemeldet). Qualität wird gemerkt, keine Auto-Sperre während der
+  Wiedergabe, automatische Wiederaufnahme bei Hängern, Stream-Quelle wählbar, keine abgeschnittenen Knopftexte.
