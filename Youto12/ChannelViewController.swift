@@ -16,11 +16,11 @@ final class ChannelViewController: VideoListViewController {
 
     required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private var tab: InnerTube.ChannelTab { return header.tabs.selectedSegmentIndex == 1 ? .shorts : .videos }
+    private var channelTab: InnerTube.ChannelTab { return header.tabs.selectedSegmentIndex == 1 ? .shorts : .videos }
 
     override var pagingEnabled: Bool { return continuation != nil }
     override var emptyMessage: String {
-        return tab == .shorts ? "Dieser Kanal hat keine Shorts." : "Dieser Kanal hat keine Videos."
+        return channelTab == .shorts ? "Dieser Kanal hat keine Shorts." : "Dieser Kanal hat keine Videos."
     }
 
     override func viewDidLoad() {
@@ -65,7 +65,7 @@ final class ChannelViewController: VideoListViewController {
         let cont = page == 1 ? nil : continuation
         let fallbackName = name
         let id = channelId
-        InnerTube.shared.channel(channelId, tab: tab, continuation: cont) { [weak self] r in
+        InnerTube.shared.channel(channelId, tab: channelTab, continuation: cont) { [weak self] r in
             switch r {
             case .success(let (info, p)):
                 if let info = info { self?.apply(info) }
