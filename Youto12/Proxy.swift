@@ -26,6 +26,12 @@ final class LocalProxy {
     private var waiting: [String: [(Bool) -> Void]] = [:]
     private var lastRefresh: [String: Date] = [:]
     private let session: URLSession
+    // Preloaded segments (path -> bytes), only accessed on `queue`
+    private var cache: [String: Data] = [:]
+    private var cacheOrder: [String] = []
+    private var cacheBytes = 0
+    private var pending: [String: [(Data?) -> Void]] = [:]
+    private static let cacheLimit = 60 * 1024 * 1024
     /// Messages for "Stream-Infos" (called on any thread)
     var onLog: ((String) -> Void)?
 
@@ -100,6 +106,43 @@ final class LocalProxy {
         return streams[key]
     }
 
+    // MARK: Preloading
+
+    /// Loads the given local segment URLs into memory (e.g. the first 10 s of the next Shorts).
+    func preload(_ urls: [String]) {
+        queue.async {
+            for u in urls {
+                guard let path = URL(string: u)?.path, let p = self.parse(path),
+                      self.cache[path] == nil, self.pending[path] == nil else { continue }
+                self.pending[path] = []
+                self.fetch(p.key, from: p.start, to: p.end, attempt: 2) { data, _ in
+                    let waiters = self.pending.removeValue(forKey: path) ?? []
+                    if let d = data { self.store(path, d) }
+                    for w in waiters { w(data) }
+                }
+            }
+        }
+    }
+
+    private func store(_ path: String, _ data: Data) {
+        cache[path] = data
+        cacheOrder.append(path)
+        cacheBytes += data.count
+        while cacheBytes > LocalProxy.cacheLimit, !cacheOrder.isEmpty {
+            let old = cacheOrder.removeFirst()
+            cacheBytes -= cache.removeValue(forKey: old)?.count ?? 0
+        }
+    }
+
+    /// "/s/<key>/<start>-<end>"
+    private func parse(_ path: String) -> (key: String, start: Int, end: Int)? {
+        let parts = path.components(separatedBy: "/")
+        guard parts.count == 4, parts[1] == "s" else { return nil }
+        let se = parts[3].components(separatedBy: "-").compactMap { Int($0) }
+        guard se.count == 2, se[1] >= se[0] else { return nil }
+        return (parts[2], se[0], se[1])
+    }
+
     // MARK: Requests
 
     private func accept(_ c: NWConnection) {
@@ -128,12 +171,9 @@ final class LocalProxy {
         let first = (lines.first ?? "").components(separatedBy: " ")
         guard first.count >= 2 else { return reply(c, status: 400) }
         let method = first[0]
-        let parts = first[1].components(separatedBy: "/")
-        guard parts.count == 4, parts[1] == "s" else { return reply(c, status: 404) }
-        let key = parts[2]
-        let se = parts[3].components(separatedBy: "-").compactMap { Int($0) }
-        guard se.count == 2, se[1] >= se[0], let s = stream(key) else { return reply(c, status: 404) }
-        let start = se[0], end = se[1]
+        let path = first[1]
+        guard let p = parse(path), let s = stream(p.key) else { return reply(c, status: 404) }
+        let key = p.key, start = p.start, end = p.end
         let total = end - start + 1
 
         // Range from AVPlayer refers to the segment itself (0 = first byte of the segment)
@@ -154,6 +194,31 @@ final class LocalProxy {
             return reply(c, status: partial ? 206 : 200, type: type, body: nil, length: hi - lo + 1,
                          range: partial ? (lo, hi, total) : nil)
         }
+        // already preloaded?
+        let serve: (Data) -> Void = { [weak self] full in
+            guard let self = self else { return }
+            let part = full.subdata(in: lo..<(hi + 1))
+            self.reply(c, status: partial ? 206 : 200, type: type, body: part, length: part.count,
+                       range: partial ? (lo, hi, total) : nil)
+        }
+        if let full = cache[path], full.count == total {
+            return serve(full)
+        }
+        if pending[path] != nil {
+            pending[path]?.append { [weak self] data in
+                if let d = data, d.count == total {
+                    serve(d)
+                } else {
+                    self?.load(c, key: key, start: start, lo: lo, hi: hi, total: total, partial: partial, type: type)
+                }
+            }
+            return
+        }
+        load(c, key: key, start: start, lo: lo, hi: hi, total: total, partial: partial, type: type)
+    }
+
+    private func load(_ c: NWConnection, key: String, start: Int, lo: Int, hi: Int, total: Int,
+                      partial: Bool, type: String) {
         fetch(key, from: start + lo, to: start + hi, attempt: 0) { [weak self] data, code in
             guard let self = self else { return }
             if let data = data {

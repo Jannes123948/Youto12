@@ -510,6 +510,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             let cell = self.visibleCell(i)
             switch r {
             case .success(let d):
+                if let m = d.master, m.startLabel == nil { m.preferStart(maxHeight: 720) }
                 let opts = Streams.options(for: d)
                 guard let o = opts.first(where: { !$0.audioOnly }) ?? opts.first else {
                     self.tryNext(i, gen: gen, step: step, why: "\(d.sourceName): keine abspielbaren Streams")
@@ -558,6 +559,11 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
                 self.preparing.remove(id)
                 if case .success(let d) = r, d.master != nil || d.muxedURL != nil {
                     self.prepared[id] = (Date(), d)
+                    // load the first 10 seconds into memory already
+                    if let m = d.master {
+                        m.preferStart(maxHeight: 720)
+                        LocalProxy.shared.preload(m.firstSegmentURLs(seconds: 10))
+                    }
                 }
             }
         }

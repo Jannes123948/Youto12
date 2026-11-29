@@ -235,7 +235,7 @@ final class PlayerManager: NSObject {
 
     @objc private func itemStalled(_ n: Notification) {
         guard let item = n.object as? AVPlayerItem, item == player.currentItem else { return }
-        DispatchQueue.main.async { self.scheduleRecovery(after: 4) }
+        DispatchQueue.main.async { self.scheduleRecovery(after: 20) }
     }
 
     @objc private func itemFailedToEnd(_ n: Notification) {

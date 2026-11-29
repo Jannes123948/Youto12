@@ -20,6 +20,9 @@ final class HLSMaster {
     /// Additional playlists served via `HLSLoader` (key = file name in the URL).
     let media: [String: String]
     let isPortrait: Bool
+    /// AVPlayer starts with the first variant listed. Shorts set a moderate level here (up to 720p),
+    /// so the preloaded first seconds (see `LocalProxy.preload`) are exactly what the player asks for.
+    var startLabel: String?
 
     init(header: [String], variants: [Variant], audioVariant: Variant?, media: [String: String], isPortrait: Bool) {
         self.header = header
@@ -78,9 +81,47 @@ final class HLSMaster {
 
     /// nil = alle Stufen (Auto), sonst genau diese Stufe.
     func playlist(label: String?) -> String {
-        guard let l = label else { return render(variants) }
+        guard let l = label else { return render(ordered) }
         let chosen = variants.filter { $0.label == l }
         return render(chosen.isEmpty ? variants : chosen)
+    }
+
+    /// Variants in the order of the Auto master (start variant first).
+    var ordered: [Variant] {
+        guard let s = startLabel, let i = variants.firstIndex(where: { $0.label == s }) else { return variants }
+        var v = variants
+        v.insert(v.remove(at: i), at: 0)
+        return v
+    }
+
+    /// Start with the best level up to `maxHeight` (e.g. 720).
+    func preferStart(maxHeight: Int) {
+        startLabel = qualities.first(where: { $0.height <= maxHeight })?.label
+    }
+
+    /// Local segment URLs (init + segments) of the start variant and the audio track covering the first `seconds`.
+    func firstSegmentURLs(seconds: Double) -> [String] {
+        var names: [String] = []
+        if let v = ordered.first { names.append((v.uri as NSString).lastPathComponent) }
+        names.append("audio.m3u8")
+        var out: [String] = []
+        for n in names {
+            guard let text = media[n] else { continue }
+            var total = 0.0
+            var duration = 0.0
+            for line in text.components(separatedBy: "\n") {
+                if line.hasPrefix("#EXT-X-MAP:"), let u = HLSMaster.attribute(line, "URI"), u.hasPrefix("http") {
+                    out.append(u)
+                } else if line.hasPrefix("#EXTINF:") {
+                    duration = Double(String(line.dropFirst(8).prefix(while: { $0 != "," }))) ?? 0
+                } else if line.hasPrefix("http") {
+                    if total >= seconds { break }
+                    out.append(line)
+                    total += duration
+                }
+            }
+        }
+        return out
     }
 
     func audioPlaylist() -> String? {

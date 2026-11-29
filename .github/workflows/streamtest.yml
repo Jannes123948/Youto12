@@ -1,0 +1,45 @@
+name: Stream-Test (AVPlayer auf macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: Video-ID
+        default: dQw4w9WgXcQ
+  push:
+    branches: [main]
+    paths:
+      - "Youto12/HLS.swift"
+      - "Youto12/Proxy.swift"
+      - "tools/streamtest/**"
+      - ".github/workflows/streamtest.yml"
+
+jobs:
+  test:
+    runs-on: macos-15
+    env:
+      DURATION: "150"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bauen
+        run: swiftc -O Youto12/HLS.swift Youto12/Proxy.swift tools/streamtest/main.swift -o streamtest
+      - name: Android-VR über Proxy
+        continue-on-error: true
+        run: ./streamtest VR proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
+      - name: Android-VR direkt (ohne Proxy)
+        continue-on-error: true
+        run: ./streamtest VR direct ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
+      - name: iOS über Proxy
+        continue-on-error: true
+        run: ./streamtest IOS proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
+      - name: iOS direkt (ohne Proxy)
+        continue-on-error: true
+        run: ./streamtest IOS direct ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
+      - name: Android-Client über Proxy
+        continue-on-error: true
+        run: ./streamtest ANDROID proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
+      - name: Feste Qualität 720p über Proxy
+        continue-on-error: true
+        env:
+          QUALITY: "720p"
+        run: ./streamtest VR proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
