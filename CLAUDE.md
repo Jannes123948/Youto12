@@ -4,7 +4,7 @@ YouTube-Client für **iOS 12+** (UIKit, Swift 5). Datenquelle: **InnerTube** (Yo
 Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 
 - Repo (privat): https://github.com/Jannes123948/Youto12
-- Releases: `v0.0.1` (Invidious), `v0.0.2` (InnerTube + Shorts), `v0.0.3` (aktuell, DASH→HLS), jeweils mit unsignierter `Youto12.ipa`
+- Releases: `v0.0.1` (Invidious), `v0.0.2` (InnerTube + Shorts), `v0.0.3` (DASH→HLS), `v0.0.4` (aktuell, Anmeldung, Qualitätsstufen, Hintergrund-Fix), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -78,3 +78,9 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   Shorts in Suche und auf Kanalseiten, „Für dich“ aus dem Verlauf, Abo-Feed per RSS, Einstellungen in der Mediathek.
 - **0.0.3**: Wiedergabe-Fix („Video kann nicht abgespielt werden“ bei Shorts und Videos): eigenes HLS aus DASH-Spuren,
   Option „Auto (direkt)“, Nur Audio über HLS; Shorts mit Hochkant-Vorschaubild (`oar2.jpg`) und bildschirmfüllend.
+- **0.0.4**: Hintergrund-Wiedergabe-Fix (Player schon bei `willResignActive` von der Bildschicht trennen, im Hintergrund
+  sofort `play()`, bei `didBecomeActive` wieder anhängen). Qualitätsstufen mit Bildrate (`HLSMaster.label`, z. B. 720p60)
+  + ⚙-Knopf im Video. **Google-Anmeldung** (`Account.swift`): WKWebView-Login (Safari-UA), YouTube-Cookies im Schlüsselbund,
+  WEB-Anfragen mit `Cookie` + `SAPISIDHASH`/`SAPISID1PHASH`/`SAPISID3PHASH`; Alternative: Cookies einfügen.
+  Angemeldet: Start „Für dich“ = `FEwhat_to_watch`, Shorts „Entdecken“ = Shorts aus der Startseite (+ Themen),
+  Abo-Import über `FEchannels`. Ungetestet mit echtem Konto.

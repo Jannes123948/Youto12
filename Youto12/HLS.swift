@@ -9,6 +9,8 @@ final class HLSMaster {
         let uri: String
         let height: Int
         let bandwidth: Int
+        /// z. B. "720p60"
+        let label: String
     }
 
     let header: [String]
@@ -44,8 +46,10 @@ final class HLSMaster {
                     if codecs.isEmpty || codecs.contains("avc1") {
                         let (w, h) = HLSMaster.resolution(line)
                         if variants.isEmpty { portrait = h > w }
+                        let fps = Double(HLSMaster.attribute(line, "FRAME-RATE") ?? "") ?? 0
                         variants.append(Variant(info: line, uri: lines[j], height: min(w, h),
-                                                bandwidth: Int(HLSMaster.attribute(line, "BANDWIDTH") ?? "") ?? 0))
+                                                bandwidth: Int(HLSMaster.attribute(line, "BANDWIDTH") ?? "") ?? 0,
+                                                label: HLSMaster.label(height: min(w, h), fps: fps)))
                     }
                 }
                 i = j + 1
@@ -58,22 +62,25 @@ final class HLSMaster {
         self.init(header: header, variants: variants, audioVariant: nil, media: [:], isPortrait: portrait)
     }
 
-    /// Available heights (for portrait videos, the shorter side), highest first.
-    var heights: [Int] {
-        return Array(Set(variants.map { $0.height }.filter { $0 > 0 })).sorted(by: >)
+    static func label(height: Int, fps: Double) -> String {
+        return "\(height)p" + (fps >= 49 ? "60" : "")
     }
 
-    func playlist(maxHeight: Int?) -> String {
-        var chosen = variants
-        if let maxH = maxHeight {
-            let fitting = variants.filter { $0.height <= maxH }
-            if let best = fitting.map({ $0.height }).max() {
-                chosen = fitting.filter { $0.height == best }
-            } else if let lowest = variants.map({ $0.height }).min() {
-                chosen = variants.filter { $0.height == lowest }
-            }
+    /// Available quality levels like on YouTube (e.g. 1080p60, 720p60, 480p …), highest first.
+    var qualities: [(label: String, height: Int)] {
+        var seen = Set<String>()
+        var out: [(label: String, height: Int)] = []
+        for v in variants.sorted(by: { ($0.height, $0.label) > ($1.height, $1.label) }) where v.height > 0 {
+            if seen.insert(v.label).inserted { out.append((label: v.label, height: v.height)) }
         }
-        return render(chosen)
+        return out
+    }
+
+    /// nil = alle Stufen (Auto), sonst genau diese Stufe.
+    func playlist(label: String?) -> String {
+        guard let l = label else { return render(variants) }
+        let chosen = variants.filter { $0.label == l }
+        return render(chosen.isEmpty ? variants : chosen)
     }
 
     func audioPlaylist() -> String? {
@@ -120,6 +127,7 @@ struct DashFormat {
     let width: Int
     let height: Int
     let bitrate: Int
+    let label: String
     let initEnd: Int
     let indexStart: Int
     let indexEnd: Int
@@ -138,14 +146,13 @@ enum DashHLS {
             done(nil)
             return
         }
-        // pro Höhe nur eine Spur
-        var byHeight: [Int: DashFormat] = [:]
+        // pro Qualitätsstufe (z. B. 720p60) nur eine Spur
+        var byLabel: [String: DashFormat] = [:]
         for v in videos {
-            let h = min(v.width, v.height)
-            if let old = byHeight[h], old.bitrate >= v.bitrate { continue }
-            byHeight[h] = v
+            if let old = byLabel[v.label], old.bitrate >= v.bitrate { continue }
+            byLabel[v.label] = v
         }
-        let chosen = Array(byHeight.values)
+        let chosen = Array(byLabel.values)
         let all = chosen + [a]
         let group = DispatchGroup()
         let lock = NSLock()
@@ -176,21 +183,23 @@ enum DashHLS {
             ]
             var variants: [HLSMaster.Variant] = []
             var portrait = false
-            for v in chosen.sorted(by: { min($0.width, $0.height) > min($1.width, $1.height) }) {
+            for v in chosen.sorted(by: { (min($0.width, $0.height), $0.label) > (min($1.width, $1.height), $1.label) }) {
                 guard let text = playlists[v.itag] else { continue }
                 let name = "video\(v.itag).m3u8"
                 media[name] = text
                 let info = "#EXT-X-STREAM-INF:BANDWIDTH=\(v.bitrate + a.bitrate),CODECS=\"\(v.codecs),\(a.codecs)\",RESOLUTION=\(v.width)x\(v.height),AUDIO=\"aud\""
                 if variants.isEmpty { portrait = v.height > v.width }
                 variants.append(HLSMaster.Variant(info: info, uri: "\(scheme)://dash/\(name)",
-                                                  height: min(v.width, v.height), bandwidth: v.bitrate + a.bitrate))
+                                                  height: min(v.width, v.height), bandwidth: v.bitrate + a.bitrate,
+                                                  label: v.label))
             }
             guard !variants.isEmpty else {
                 done(nil)
                 return
             }
             let audioOnly = HLSMaster.Variant(info: "#EXT-X-STREAM-INF:BANDWIDTH=\(a.bitrate),CODECS=\"\(a.codecs)\"",
-                                              uri: "\(scheme)://dash/audio.m3u8", height: 0, bandwidth: a.bitrate)
+                                              uri: "\(scheme)://dash/audio.m3u8", height: 0, bandwidth: a.bitrate,
+                                              label: "Audio")
             done(HLSMaster(header: header, variants: variants, audioVariant: audioOnly, media: media, isPortrait: portrait))
         }
     }

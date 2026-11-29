@@ -196,6 +196,8 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private var feedGeneration = 0
     private var topicIndex = 0
     private var continuations: [String: String] = [:]
+    private var homeContinuation: String?
+    private var homeExhausted = false
     private var loadingMore = false
     private var isVisible = false
     private var lastSize = CGSize.zero
@@ -260,6 +262,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             seg.selectedSegmentIndex = 0
             seg.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
             navigationItem.titleView = seg
+            NotificationCenter.default.addObserver(self, selector: #selector(segmentChanged), name: .accountChanged, object: nil)
             loadFeed(reset: true)
         }
     }
@@ -326,6 +329,8 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             items = []
             current = -1
             continuations = [:]
+            homeContinuation = nil
+            homeExhausted = false
             player.replaceCurrentItem(with: nil)
             loader = nil
             collection.reloadData()
@@ -371,6 +376,35 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     private func discover(_ finish: @escaping (Result<[Video], Error>) -> Void) {
+        // Logged in: shorts from your personalized YouTube home page, topic shorts only as a supplement
+        if Account.isLoggedIn && !homeExhausted {
+            InnerTube.shared.home(continuation: homeContinuation) { [weak self] r in
+                guard let self = self else { return }
+                var shorts: [Video] = []
+                if case .success(let p) = r {
+                    shorts = p.videos.filter { $0.isShort == true }
+                    self.homeContinuation = p.continuation
+                    if p.continuation == nil { self.homeExhausted = true }
+                } else {
+                    self.homeExhausted = true
+                }
+                if shorts.count >= 4 {
+                    finish(.success(shorts))
+                } else {
+                    self.discoverTopic { r2 in
+                        switch r2 {
+                        case .success(let more): finish(.success(shorts + more))
+                        case .failure(let e): shorts.isEmpty ? finish(.failure(e)) : finish(.success(shorts))
+                        }
+                    }
+                }
+            }
+            return
+        }
+        discoverTopic(finish)
+    }
+
+    private func discoverTopic(_ finish: @escaping (Result<[Video], Error>) -> Void) {
         let topic = ShortsViewController.topics[topicIndex % ShortsViewController.topics.count]
         topicIndex += 1
         InnerTube.shared.search(topic, kind: .shorts, continuation: continuations[topic]) { [weak self] r in

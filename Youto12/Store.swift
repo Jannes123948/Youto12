@@ -47,6 +47,19 @@ final class Store {
         return true
     }
 
+    /// Adds several channels at once (import); returns the number of new ones.
+    @discardableResult
+    func addSubscriptions(_ list: [ChannelRef]) -> Int {
+        var added = 0
+        for c in list where !isSubscribed(c.authorId) {
+            subscriptions.append(c)
+            added += 1
+        }
+        subscriptions.sort { $0.author.lowercased() < $1.author.lowercased() }
+        save(subscriptions, "subscriptions")
+        return added
+    }
+
     func removeSubscription(_ id: String) {
         subscriptions.removeAll(where: { $0.authorId == id })
         save(subscriptions, "subscriptions")

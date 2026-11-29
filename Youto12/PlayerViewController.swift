@@ -16,6 +16,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private let avc = AVPlayerViewController()
     private let videoBox = UIView()
     private let audioCover = RemoteImageView()
+    private let qualityBadge = UIButton(type: .system)
     private let table = UITableView(frame: .zero, style: .plain)
     private var pm: PlayerManager { return PlayerManager.shared }
 
@@ -58,6 +59,22 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             ])
         }
 
+        // Qualitäts-Knopf im Video (wie bei YouTube)
+        qualityBadge.translatesAutoresizingMaskIntoConstraints = false
+        qualityBadge.setTitleColor(.white, for: .normal)
+        qualityBadge.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        qualityBadge.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        qualityBadge.layer.cornerRadius = 13
+        qualityBadge.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        qualityBadge.isHidden = true
+        qualityBadge.addTarget(self, action: #selector(qualityBadgeTapped), for: .touchUpInside)
+        videoBox.addSubview(qualityBadge)
+        NSLayoutConstraint.activate([
+            qualityBadge.trailingAnchor.constraint(equalTo: videoBox.trailingAnchor, constant: -8),
+            qualityBadge.topAnchor.constraint(equalTo: videoBox.topAnchor, constant: 44),
+            qualityBadge.heightAnchor.constraint(equalToConstant: 26)
+        ])
+
         Theme.styleTable(table)
         table.translatesAutoresizingMaskIntoConstraints = false
         table.dataSource = self
@@ -92,8 +109,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                        name: UIApplication.willResignActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(appDidEnterBackground),
                        name: UIApplication.didEnterBackgroundNotification, object: nil)
-        nc.addObserver(self, selector: #selector(appWillEnterForeground),
-                       name: UIApplication.willEnterForegroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(appDidBecomeActive),
+                       name: UIApplication.didBecomeActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(storeChanged), name: .storeChanged, object: nil)
 
         loadDetails()
@@ -160,6 +177,13 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     private func updateAudioCover() {
         audioCover.isHidden = !(pm.currentOption?.audioOnly ?? false)
+        let label = pm.currentOption?.label ?? ""
+        qualityBadge.setTitle(label.isEmpty ? "⚙" : "⚙ " + label, for: .normal)
+        qualityBadge.isHidden = pm.options.isEmpty
+    }
+
+    @objc private func qualityBadgeTapped() {
+        chooseQuality(from: qualityBadge)
     }
 
     private func playbackFailed(_ msg: String) {
@@ -182,9 +206,15 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     // MARK: Aktionen
 
+    private func currentResolution() -> String? {
+        guard let size = pm.player.currentItem?.presentationSize, size.width > 0 else { return nil }
+        return "\(Int(min(size.width, size.height)))p"
+    }
+
     private func chooseQuality(from source: UIView?) {
         guard !pm.options.isEmpty else { return }
-        let sheet = UIAlertController(title: "Qualität", message: nil, preferredStyle: .actionSheet)
+        let now = currentResolution().map { "Aktuell: \($0)" }
+        let sheet = UIAlertController(title: "Qualität", message: now, preferredStyle: .actionSheet)
         for o in pm.options {
             let mark = o.label == pm.currentOption?.label ? "✓ " : ""
             sheet.addAction(UIAlertAction(title: mark + o.label, style: .default) { [weak self] _ in
@@ -220,22 +250,22 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     // MARK: Hintergrund-Wiedergabe
 
+    // iOS pausiert Videos, sobald die App in den Hintergrund geht, solange der Player an einer Bildschicht hängt.
+    // Deshalb schon beim Inaktivwerden (Home-Taste, Sperren) trennen und im Hintergrund sofort weiterspielen.
     @objc private func appWillResignActive() {
         wasPlaying = pm.player.rate > 0
+        guard Settings.backgroundAudio, !pipActive, wasPlaying, pm.current != nil else { return }
+        avc.player = nil
     }
 
     @objc private func appDidEnterBackground() {
-        guard Settings.backgroundAudio, !pipActive, pm.current != nil else { return }
-        // Ohne Bildschicht pausiert iOS das Video im Hintergrund nicht
+        guard Settings.backgroundAudio, !pipActive, wasPlaying, pm.current != nil else { return }
         avc.player = nil
-        if wasPlaying {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                PlayerManager.shared.player.play()
-            }
-        }
+        pm.player.play()
+        pm.updateNowPlaying()
     }
 
-    @objc private func appWillEnterForeground() {
+    @objc private func appDidBecomeActive() {
         if avc.player == nil { avc.player = pm.player }
     }
 

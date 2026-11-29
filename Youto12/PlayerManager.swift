@@ -4,7 +4,7 @@ import MediaPlayer
 
 struct StreamOption {
     enum Kind {
-        case hls(Int?)
+        case hls(String?)
         case hlsAudio
         case url(URL)
     }
@@ -21,8 +21,8 @@ enum Streams {
         let live = d.video.liveNow == true
         if let m = d.master {
             out.append(StreamOption(label: live ? "Live (Auto)" : "Auto", kind: .hls(nil), height: 100_000, audioOnly: false))
-            for h in m.heights where h >= 144 {
-                out.append(StreamOption(label: "\(h)p", kind: .hls(h), height: h, audioOnly: false))
+            for q in m.qualities {
+                out.append(StreamOption(label: q.label, kind: .hls(q.label), height: q.height, audioOnly: false))
             }
         }
         if let u = d.hlsURL {
@@ -69,9 +69,9 @@ enum Streams {
                 return (AVPlayerItem(asset: asset), loader)
             }
             return (AVPlayerItem(url: URL(fileURLWithPath: "/dev/null")), nil)
-        case .hls(let maxHeight):
+        case .hls(let quality):
             if let m = d.master, let u = URL(string: "\(HLSLoader.scheme)://master/\(d.video.videoId).m3u8") {
-                let loader = HLSLoader(playlist: m.playlist(maxHeight: maxHeight), media: m.media)
+                let loader = HLSLoader(playlist: m.playlist(label: quality), media: m.media)
                 let asset = AVURLAsset(url: u)
                 asset.resourceLoader.setDelegate(loader, queue: HLSLoader.queue)
                 return (AVPlayerItem(asset: asset), loader)

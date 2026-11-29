@@ -2,18 +2,28 @@ import UIKit
 
 final class SettingsViewController: UITableViewController {
     private enum Row {
+        case login, pasteCookies, account, importSubs, logout
         case quality, background
         case region, saveHistory, clearSearches, clearHistory
         case version
     }
 
-    private let sections: [(title: String, rows: [Row], footer: String?)] = [
+    private var sections: [(title: String, rows: [Row], footer: String?)] {
+        let account: (title: String, rows: [Row], footer: String?) = Account.isLoggedIn
+            ? ("YouTube-Konto", [.account, .importSubs, .logout],
+               "Angemeldet: Startseite „Für dich“ und Shorts „Entdecken“ sind personalisiert. Die Sitzung liegt verschlüsselt im iOS-Schlüsselbund; dein Passwort wird nicht gespeichert.")
+            : ("YouTube-Konto", [.login, .pasteCookies],
+               "Optional: Mit Anmeldung bekommst du personalisierte Videos und Shorts und kannst deine YouTube-Abos importieren. Klappt die Anmeldung im App-Fenster nicht, kannst du alternativ Cookies einfügen (z. B. aus einem Desktop-Browser).")
+        return [account] + baseSections
+    }
+
+    private let baseSections: [(title: String, rows: [Row], footer: String?)] = [
         ("Wiedergabe", [.quality, .background],
          "Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst. Bild-in-Bild gibt es unter iOS 12 nur auf dem iPad."),
         ("Inhalte", [.region, .saveHistory, .clearSearches, .clearHistory],
-         "„Für dich“ auf der Startseite basiert auf deinem Verlauf."),
+         "Ohne Anmeldung basiert „Für dich“ auf der Startseite auf deinem Verlauf."),
         ("Info", [.version],
-         "Youto12 lädt alles direkt von YouTube, ohne Google-Konto. Abos, Verlauf und Favoriten werden nur auf diesem Gerät gespeichert.")
+         "Youto12 lädt alles direkt von YouTube. Abos, Verlauf und Favoriten der App werden nur auf diesem Gerät gespeichert.")
     ]
 
     init() {
@@ -25,6 +35,7 @@ final class SettingsViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(accountChanged), name: .accountChanged, object: nil)
         tableView.backgroundColor = Theme.bg
         tableView.separatorColor = Theme.separator
         tableView.indicatorStyle = .white
@@ -66,6 +77,22 @@ final class SettingsViewController: UITableViewController {
         cell.textLabel?.textColor = Theme.text
         cell.detailTextLabel?.textColor = Theme.secondary
         switch sections[indexPath.section].rows[indexPath.row] {
+        case .login:
+            cell.textLabel?.text = "Mit Google anmelden"
+            cell.textLabel?.textColor = Theme.accent
+        case .pasteCookies:
+            cell.textLabel?.text = "Cookies einfügen (Alternative)"
+            cell.accessoryType = .disclosureIndicator
+        case .account:
+            cell.textLabel?.text = "Angemeldet"
+            cell.detailTextLabel?.text = Account.name ?? "YouTube"
+            cell.selectionStyle = .none
+        case .importSubs:
+            cell.textLabel?.text = "Abos von YouTube übernehmen"
+            cell.textLabel?.textColor = Theme.accent
+        case .logout:
+            cell.textLabel?.text = "Abmelden"
+            cell.textLabel?.textColor = Theme.accent
         case .quality:
             cell.textLabel?.text = "Standard-Qualität"
             cell.detailTextLabel?.text = Settings.quality.title
@@ -119,6 +146,10 @@ final class SettingsViewController: UITableViewController {
         tableView.deselectRow(at: indexPath, animated: true)
         let cell = tableView.cellForRow(at: indexPath)
         switch sections[indexPath.section].rows[indexPath.row] {
+        case .login: login()
+        case .pasteCookies: pasteCookies()
+        case .importSubs: importSubscriptions()
+        case .logout: confirm("Abmelden?", button: "Abmelden") { Account.logout() }
         case .quality: chooseQuality(cell)
         case .region: chooseRegion(cell)
         case .clearSearches: confirm("Suchverlauf löschen?") { Store.shared.clearSearches() }
@@ -155,10 +186,84 @@ final class SettingsViewController: UITableViewController {
         presentSheet(sheet, from: source)
     }
 
-    private func confirm(_ title: String, _ action: @escaping () -> Void) {
+    private func confirm(_ title: String, button: String = "Löschen", _ action: @escaping () -> Void) {
         let a = UIAlertController(title: title, message: nil, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: "Abbrechen", style: .cancel, handler: nil))
-        a.addAction(UIAlertAction(title: "Löschen", style: .destructive) { _ in action() })
+        a.addAction(UIAlertAction(title: button, style: .destructive) { _ in action() })
         present(a, animated: true, completion: nil)
+    }
+
+    // MARK: Konto
+
+    @objc private func accountChanged() {
+        tableView.reloadData()
+        if Account.isLoggedIn && Account.name == nil {
+            InnerTube.shared.accountName { [weak self] name in
+                Account.name = name
+                self?.tableView.reloadData()
+            }
+        }
+    }
+
+    private func login() {
+        let vc = LoginViewController()
+        vc.onFinish = { [weak self] ok in
+            guard ok, let self = self else { return }
+            self.offerImport()
+        }
+        let nav = UINavigationController(rootViewController: vc)
+        nav.navigationBar.barStyle = .default
+        nav.navigationBar.tintColor = Theme.accent
+        nav.navigationBar.titleTextAttributes = [NSAttributedString.Key.foregroundColor: UIColor.black]
+        present(nav, animated: true, completion: nil)
+    }
+
+    private func pasteCookies() {
+        let a = UIAlertController(title: "Cookies einfügen",
+                                  message: "Füge den Cookie-Header von youtube.com ein (Format „name=wert; name2=wert2“) oder den Inhalt einer cookies.txt. Er muss SAPISID enthalten.",
+                                  preferredStyle: .alert)
+        a.addTextField { tf in
+            tf.placeholder = "SAPISID=…; SID=…; …"
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+            tf.keyboardAppearance = .dark
+            tf.text = UIPasteboard.general.string
+        }
+        a.addAction(UIAlertAction(title: "Abbrechen", style: .cancel, handler: nil))
+        a.addAction(UIAlertAction(title: "Übernehmen", style: .default) { [weak self, weak a] _ in
+            guard let header = Account.parseCookies(a?.textFields?.first?.text ?? "") else {
+                self?.showAlert("Ungültig", "In den Cookies wurde kein SAPISID gefunden.")
+                return
+            }
+            Account.save(cookieHeader: header)
+            self?.offerImport()
+        })
+        present(a, animated: true, completion: nil)
+    }
+
+    private func offerImport() {
+        let a = UIAlertController(title: "Angemeldet",
+                                  message: "Sollen deine YouTube-Abos in Youto12 übernommen werden?",
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Später", style: .cancel, handler: nil))
+        a.addAction(UIAlertAction(title: "Übernehmen", style: .default) { [weak self] _ in self?.importSubscriptions() })
+        present(a, animated: true, completion: nil)
+    }
+
+    private func importSubscriptions() {
+        let wait = UIAlertController(title: "Lade Abos …", message: nil, preferredStyle: .alert)
+        present(wait, animated: true, completion: nil)
+        InnerTube.shared.subscribedChannels { [weak self] r in
+            wait.dismiss(animated: true) {
+                switch r {
+                case .success(let list):
+                    let refs = list.map { ChannelRef(authorId: $0.authorId, author: $0.author, thumbnail: $0.thumbnail) }
+                    let added = Store.shared.addSubscriptions(refs)
+                    self?.showAlert("Abos übernommen", "\(list.count) Kanäle gefunden, \(added) neu hinzugefügt.")
+                case .failure(let e):
+                    self?.showAlert("Fehler", e.localizedDescription)
+                }
+            }
+        }
     }
 }

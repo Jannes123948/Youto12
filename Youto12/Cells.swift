@@ -298,7 +298,7 @@ final class VideoInfoCell: UITableViewCell {
         subscribeButton.isHidden = video.authorId == nil
         Theme.pill(subscribeButton, title: subscribed ? "Abonniert" : "Abonnieren", filled: !subscribed)
         Theme.pill(favButton, title: favorite ? "♥ Favorit" : "♡ Favorit", filled: false)
-        Theme.pill(qualityButton, title: quality ?? "Qualität", filled: false)
+        Theme.pill(qualityButton, title: "⚙ " + (quality ?? "Qualität"), filled: false)
         Theme.pill(shareButton, title: "Teilen", filled: false)
         let desc = details?.description ?? ""
         descLabel.text = desc

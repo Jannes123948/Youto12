@@ -131,7 +131,7 @@ enum Parser {
                 if let x = v as? JSONDict, let vid = shortsLockup(x) { r.videos.append(vid) }
             case "reelItemRenderer":
                 if let x = v as? JSONDict, let vid = reel(x) { r.videos.append(vid) }
-            case "channelRenderer":
+            case "channelRenderer", "gridChannelRenderer":
                 if let x = v as? JSONDict, let ch = channel(x) { r.channels.append(ch) }
             case "continuationItemRenderer":
                 if r.continuation == nil, let t = J.first(v, "token") as? String { r.continuation = t }
@@ -333,6 +333,9 @@ final class InnerTube {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 20
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // Cookies setzen wir selbst (nur bei Anmeldung), nichts automatisch speichern
+        c.httpShouldSetCookies = false
+        c.httpCookieAcceptPolicy = .never
         session = URLSession(configuration: c)
     }
 
@@ -375,6 +378,9 @@ final class InnerTube {
         req.httpBody = try? JSONSerialization.data(withJSONObject: b, options: [])
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         for (k, v) in client.headers { req.setValue(v, forHTTPHeaderField: k) }
+        if (client.context["clientName"] as? String) == "WEB" {
+            for (k, v) in Account.authHeaders() { req.setValue(v, forHTTPHeaderField: k) }
+        }
         session.dataTask(with: req) { data, response, error in
             if let error = error {
                 done(.failure(error))
@@ -469,6 +475,59 @@ final class InnerTube {
                 done(result)
             }
         }.resume()
+    }
+
+    // MARK: Konto
+
+    /// Personalized YouTube home page (logged in only). Contains videos and shorts.
+    func home(continuation: String?, done: @escaping (Result<VideoPage, Error>) -> Void) {
+        var body: JSONDict = ["browseId": "FEwhat_to_watch"]
+        if let c = continuation { body = ["continuation": c] }
+        post("browse", web, body) { r in
+            let out = r.map { j -> VideoPage in
+                let items = Parser.items(j)
+                return VideoPage(videos: items.videos, continuation: items.continuation)
+            }
+            DispatchQueue.main.async { done(out) }
+        }
+    }
+
+    func accountName(done: @escaping (String?) -> Void) {
+        post("account/account_menu", web, [:]) { r in
+            var name: String?
+            if case .success(let j) = r {
+                let header = J.first(j, "activeAccountHeaderRenderer")
+                name = J.text(J.path(header, "accountName"))
+                if let handle = J.text(J.path(header, "channelHandle")), let n = name { name = "\(n) (\(handle))" }
+            }
+            DispatchQueue.main.async { done(name) }
+        }
+    }
+
+    /// Channels subscribed on YouTube (logged in only), all pages.
+    func subscribedChannels(done: @escaping (Result<[ChannelInfo], Error>) -> Void) {
+        var all: [ChannelInfo] = []
+        func page(_ cont: String?, _ n: Int) {
+            var body: JSONDict = ["browseId": "FEchannels"]
+            if let c = cont { body = ["continuation": c] }
+            post("browse", web, body) { r in
+                switch r {
+                case .success(let j):
+                    let items = Parser.items(j)
+                    DispatchQueue.main.async {
+                        all += items.channels
+                        if let c = items.continuation, n < 30, !items.channels.isEmpty {
+                            page(c, n + 1)
+                        } else {
+                            done(.success(all))
+                        }
+                    }
+                case .failure(let e):
+                    DispatchQueue.main.async { all.isEmpty ? done(.failure(e)) : done(.success(all)) }
+                }
+            }
+        }
+        page(nil, 0)
     }
 
     // MARK: Startseite
@@ -678,9 +737,11 @@ final class InnerTube {
               indexEnd > indexStart else { return nil }
         guard mime.hasPrefix("video/mp4") || mime.hasPrefix("audio/mp4") else { return nil }
         let codecs = HLSMaster.attribute(mime, "codecs") ?? ""
+        let w = (f["width"] as? Int) ?? 0, h = (f["height"] as? Int) ?? 0
+        let label = HLSMaster.label(height: min(w, h), fps: Double((f["fps"] as? Int) ?? 30))
         return DashFormat(url: url, itag: itag, codecs: codecs, isAudio: mime.hasPrefix("audio"),
-                          width: (f["width"] as? Int) ?? 0, height: (f["height"] as? Int) ?? 0,
-                          bitrate: (f["bitrate"] as? Int) ?? 0,
+                          width: w, height: h,
+                          bitrate: (f["bitrate"] as? Int) ?? 0, label: label,
                           initEnd: initEnd, indexStart: indexStart, indexEnd: indexEnd)
     }
 
