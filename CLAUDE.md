@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (aktuell, Shorts-Vorladen repariert), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (aktuell, ① spielt im iOS-Player), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -73,7 +73,11 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   (`StreamSource` .web/.tv/.potoken/.server, Code in `AltSources.swift`):
   ① `WebPlayerView` + `WebPlayerPage`: IFrame-API im WKWebView, Seite mit Origin/Referer `https://com.youto12.app`
   (App-Kennung, wie YouTube es verlangt); bei Fehler 101/150/152/153 automatisch m.youtube.com mit eingespieltem
-  Skript (nur `<video>` sichtbar). Kein Hintergrund, keine Qualitätswahl. `player()` holt dafür nur Metadaten.
+  Skript (nur `<video>` sichtbar). `player()` holt dafür nur Metadaten. **Ab 0.0.8.2 Übergabe an den iOS-Player:**
+  Web-Player startet stumm und unsichtbar (alpha 0.01); `sourceScript` (in allen Frames, auch im Embed-iFrame)
+  meldet `video.currentSrc` (iOS 12 hat kein MSE → echte googlevideo-/HLS-URL, keine Werbung: `.ad-showing` und
+  Längenvergleich) → `handOffToNative` spielt sie im AVPlayer (Vollbild, Hintergrund, PiP). Ohne Adresse nach 12 s
+  bleibt der Web-Player sichtbar mit Ton. Neu laden (`PlayerManager.onNeedsWebReload`) geht über den Web-Player.
   ② `Decipher.swift`: TV-Seite (`/tv`, Cobalt-UA) → Version, visitorData, `tv-player-ias.js`, `signatureTimestamp`;
   Löser yt-dlp/ejs (Public Domain, `tools/solver/`, in CI mit esbuild auf Safari 12 gesenkt → Data-Asset `solver`)
   in JavaScriptCore; vorverarbeiteter Player in Caches. Test `solvertest.yml`: Löser OK (~2 s, danach sofort),
@@ -189,6 +193,7 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.0.8.2**: ① übergibt die Stream-Adresse des Web-Players an den normalen iOS-Player (Vollbild/Seitenverhältnis-Fix).
 - **0.0.8.1**: Shorts laden die ersten 10 s der nächsten 4 wirklich vor (vorher nur Vorschaubilder/Daten).
 - **0.0.7.2**: Proxy wechselt bei verweigerten Stücken automatisch den Client (Android-VR → Android → iOS, byte-gleiche
   Dateien) und lädt dasselbe Stück dort; Stream-Test simuliert die Sperre (`REFUSE_AFTER`). Ziel: Fix für 1:02.
