@@ -101,6 +101,10 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         avc.player = pm.player
         avc.delegate = self
         avc.allowsPictureInPicturePlayback = true
+        if #available(iOS 14.2, *) {
+            // iPhone with iOS 14+: picture in picture starts by itself when the app is left
+            avc.canStartPictureInPictureAutomaticallyFromInline = true
+        }
         avc.updatesNowPlayingInfoCenter = false
         if let overlay = avc.contentOverlayView {
             audioCover.frame = overlay.bounds
@@ -677,27 +681,47 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     // iOS pauses videos when the app goes to the background, as long as the player is attached to a video layer.
     // So detach as soon as the app becomes inactive (home button, lock) and keep playing right away in the background.
+    /// iOS 14.2+ (and iPad): picture in picture can take over, so the picture must stay attached at first
+    private var autoPiP: Bool {
+        if #available(iOS 14.2, *) {
+            return AVPictureInPictureController.isPictureInPictureSupported() && webPlayer == nil
+        }
+        return false
+    }
+
     @objc private func appWillResignActive() {
-        wasPlaying = pm.player.rate > 0
-        guard Settings.backgroundAudio, !pipActive, wasPlaying, pm.current != nil else { return }
+        wasPlaying = isPlaying
+        if wasPlaying { PlayerManager.activateAudio() }
+        guard Settings.backgroundAudio, !pipActive, wasPlaying, pm.current != nil, !autoPiP else { return }
         avc.player = nil
     }
 
     @objc private func appDidEnterBackground() {
         guard Settings.backgroundAudio, !pipActive, wasPlaying, pm.current != nil else { return }
-        avc.player = nil
-        pm.player.play()
-        pm.updateNowPlaying()
+        let keepPlaying = { [weak self] in
+            guard let self = self, !self.pipActive else { return }
+            self.avc.player = nil
+            PlayerManager.activateAudio()
+            self.pm.player.play()
+            self.pm.updateNowPlaying()
+        }
+        if autoPiP {
+            // picture in picture starts a moment later; if it does not, continue with sound only
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: keepPlaying)
+        } else {
+            keepPlaying()
+        }
     }
 
     @objc private func appDidBecomeActive() {
         if avc.player == nil { avc.player = pm.player }
     }
 
-    // MARK: Picture in picture (iPad)
+    // MARK: Picture in picture (iPad; iPhone from iOS 14)
 
     func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
         pipActive = true
+        if avc.player == nil { avc.player = pm.player }
     }
 
     func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
@@ -706,6 +730,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     func playerViewController(_ playerViewController: AVPlayerViewController,
                               restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        host?.setMini(false, animated: false)
         completionHandler(true)
     }
 

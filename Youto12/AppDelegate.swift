@@ -10,11 +10,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Settings.registerDefaults()
         LocalProxy.shared.start()
         Theme.apply()
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [])
-        } catch {
-            NSLog("Audio-Session: \(error)")
-        }
+        PlayerManager.activateAudio(active: false)
         let w = UIWindow(frame: UIScreen.main.bounds)
         w.backgroundColor = Theme.bg
         w.rootViewController = MainTabBarController()

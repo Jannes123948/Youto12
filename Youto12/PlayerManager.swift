@@ -163,6 +163,21 @@ final class PlayerManager: NSObject {
         nc.addObserver(self, selector: #selector(itemErrorLog(_:)), name: .AVPlayerItemNewErrorLogEntry, object: nil)
     }
 
+    /// Sets the audio session to playback (needed for background audio and picture in picture).
+    /// The web player of Weg ① can switch it to "ambient" (muted video) – then iOS stops the sound in the
+    /// background. So this is set again before every playback and when the app is left.
+    static func activateAudio(active: Bool = true) {
+        let s = AVAudioSession.sharedInstance()
+        do {
+            if s.category != .playback || s.mode != .moviePlayback {
+                try s.setCategory(.playback, mode: .moviePlayback, options: [])
+            }
+            if active { try s.setActive(true) }
+        } catch {
+            NSLog("Audio-Session: \(error)")
+        }
+    }
+
     func play(_ d: VideoDetails, options: [StreamOption], option: StreamOption, startAt: Double,
               isRecovery: Bool = false) {
         if !isRecovery {
@@ -179,7 +194,7 @@ final class PlayerManager: NSObject {
         self.options = options
         currentOption = option
         artwork = nil
-        try? AVAudioSession.sharedInstance().setActive(true)
+        PlayerManager.activateAudio()
         let (item, hlsLoader) = Streams.makeItem(option, d)
         loader = hlsLoader
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
