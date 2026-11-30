@@ -81,6 +81,33 @@ Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { _ in
         web.evaluateJavaScript("player && (player.mute(), player.playVideo())", completionHandler: nil)
     }
 }
+func snapshot(_ name: String) {
+    web.takeSnapshot(with: nil) { img, _ in
+        guard let img = img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return log("kein Bild") }
+        try? png.write(to: URL(fileURLWithPath: name))
+        log("Bild gespeichert: " + name)
+    }
+}
+
+// simulated tap into the middle of the player (user gesture), then pictures for the log
+func click() {
+    let p = NSPoint(x: 320, y: 180)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+            win.sendEvent(e)
+        }
+    }
+}
+Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { _ in snapshot("shot1.png") }
+Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { _ in
+    if w.maxTime < 1 {
+        log("klicke in den Player")
+        click()
+    }
+}
+Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { _ in snapshot("shot2.png") }
 Timer.scheduledTimer(withTimeInterval: 150, repeats: false) { _ in
     w.done(false, String(format: "Zeitlimit, höchste Position %.1f s %@", w.maxTime, w.errors.joined(separator: ", ")))
 }

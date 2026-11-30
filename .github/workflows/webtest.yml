@@ -26,3 +26,10 @@ jobs:
 
       - name: Test ausführen
         run: ./webtest "${{ github.event.inputs.video || 'aqz-KE-bpKQ' }}"
+
+      - name: Bilder
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webtest-shots
+          path: "*.png"
