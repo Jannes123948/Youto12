@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (aktuell, ① spielt im iOS-Player), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (aktuell, Hintergrund/Bild-in-Bild), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -193,6 +193,10 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.0.8.3**: `PlayerManager.activateAudio()` setzt die Audio-Session vor jeder Wiedergabe und beim Verlassen auf
+  .playback (WebKit stellte sie bei stummem Web-Video um → kein Hintergrund-Ton). Bild-in-Bild: ab iOS 14.2
+  `canStartPictureInPictureAutomaticallyFromInline`, Bild wird dann erst nach 0,8 s abgetrennt (`autoPiP`).
+  iPhone mit iOS 12/13 hat systembedingt kein Bild-in-Bild.
 - **0.0.8.2**: ① übergibt die Stream-Adresse des Web-Players an den normalen iOS-Player (Vollbild/Seitenverhältnis-Fix).
 - **0.0.8.1**: Shorts laden die ersten 10 s der nächsten 4 wirklich vor (vorher nur Vorschaubilder/Daten).
 - **0.0.7.2**: Proxy wechselt bei verweigerten Stücken automatisch den Client (Android-VR → Android → iOS, byte-gleiche
