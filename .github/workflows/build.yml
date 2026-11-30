@@ -23,6 +23,9 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos
 
+      - name: Signatur-Löser für iOS 12 umwandeln (Weg ②)
+        run: sh tools/solver/build.sh
+
       - name: Build (unsigniert)
         run: |
           set -o pipefail

@@ -3,6 +3,8 @@ import Foundation
 extension Notification.Name {
     static let regionChanged = Notification.Name("Youto12.regionChanged")
     static let storeChanged = Notification.Name("Youto12.storeChanged")
+    /// Pause everything that plays in the video page (AVPlayer and web player), e.g. when Shorts start
+    static let pauseMainPlayer = Notification.Name("Youto12.pauseMainPlayer")
 }
 
 enum Quality: String, CaseIterable {
@@ -19,15 +21,30 @@ enum Quality: String, CaseIterable {
 }
 
 enum StreamSource: String, CaseIterable {
-    case auto, vr, hls, dash, mp4
+    case auto, web, tv, potoken, server, vr, hls, dash, mp4
 
     var title: String {
         switch self {
-        case .auto: return "Automatisch"
+        case .auto: return "Automatisch (eigener Player)"
+        case .web: return "① Web-Player von YouTube"
+        case .tv: return "② TV-Client + Signatur (Test)"
+        case .potoken: return "③ iOS + PO-Token (Test)"
+        case .server: return "④ Eigener Server (Invidious)"
         case .vr: return "Android-VR (ohne PO-Token)"
         case .hls: return "YouTube-HLS"
         case .dash: return "Eigenes HLS (DASH)"
         case .mp4: return "MP4 360p (Notlösung)"
+        }
+    }
+
+    /// Short explanation shown in the menus
+    var hint: String? {
+        switch self {
+        case .web: return "YouTubes eigener Player – kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe"
+        case .tv: return "Entschlüsselt die Signaturen selbst, braucht kein PO-Token"
+        case .potoken: return "Erzeugt ein PO-Token mit YouTubes Bot-Prüfung"
+        case .server: return Settings.serverURL ?? "Adresse in den Einstellungen eintragen"
+        default: return nil
         }
     }
 }
@@ -44,6 +61,12 @@ enum Settings {
     static var streamSource: StreamSource {
         get { return StreamSource(rawValue: d.string(forKey: "streamSource2") ?? "") ?? .auto }
         set { d.set(newValue.rawValue, forKey: "streamSource2") }
+    }
+
+    /// Own server (Invidious), e.g. "http://192.168.1.20:3000", for StreamSource.server
+    static var serverURL: String? {
+        get { return d.string(forKey: "serverURL") }
+        set { d.set(newValue, forKey: "serverURL") }
     }
 
     static let regions: [(String, String)] = [

@@ -51,6 +51,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private var cues: [Cue] = []
     private var activeCaption: CaptionTrack?
     private var timeObserver: Any?
+    /// Weg ①: YouTube's web player instead of our AVPlayer (Settings.streamSource == .web)
+    private var webPlayer: WebPlayerView?
+    private var lastWebSave = Date.distantPast
     private let stripHeight: CGFloat = 40
     private var pm: PlayerManager { return PlayerManager.shared }
 
@@ -170,6 +173,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         nc.addObserver(self, selector: #selector(appDidBecomeActive),
                        name: UIApplication.didBecomeActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(storeChanged), name: .storeChanged, object: nil)
+        nc.addObserver(self, selector: #selector(pauseRequested), name: .pauseMainPlayer, object: nil)
 
         timeObserver = pm.player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
                                                          queue: .main) { [weak self] _ in self?.tick() }
@@ -186,6 +190,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         guard isViewLoaded, videoTap != nil else { return }
         avc.showsPlaybackControls = !mini
         videoTap.isEnabled = mini
+        webPlayer?.isUserInteractionEnabled = !mini
         updateMini()
         view.setNeedsLayout()
     }
@@ -225,7 +230,12 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private func updateMini() {
         miniTitle.text = video.title
         miniAuthor.text = video.author
-        miniPlay.setTitle(pm.player.rate > 0 ? "❚❚" : "▶︎", for: .normal)
+        miniPlay.setTitle(isPlaying ? "❚❚" : "▶︎", for: .normal)
+    }
+
+    private var isPlaying: Bool {
+        if let w = webPlayer { return w.isPlaying }
+        return pm.player.rate > 0
     }
 
     @objc private func collapseTapped() { host?.setMini(true, animated: true) }
@@ -233,8 +243,25 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     @objc private func closeTapped() { host?.closePlayer() }
 
     @objc private func miniPlayTapped() {
-        if pm.player.rate > 0 { pm.player.pause() } else { pm.player.play() }
+        if let w = webPlayer {
+            w.toggle()
+        } else if pm.player.rate > 0 {
+            pm.player.pause()
+        } else {
+            pm.player.play()
+        }
         updateMini()
+    }
+
+    @objc private func pauseRequested() {
+        webPlayer?.pause()
+        pm.player.pause()
+    }
+
+    /// Before the player is closed: stop the web player and remember the position
+    func stopAll() {
+        saveCurrentPosition()
+        removeWebPlayer()
     }
 
     @objc private func stripPanned(_ g: UIPanGestureRecognizer) {
@@ -299,7 +326,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             switch result {
             case .success(let d):
                 self.details = d
-                var v = d.video
+                // web player without stream data: keep what we already know about the video
+                var v = d.video.title.isEmpty ? self.video : d.video
                 if v.publishedText == nil { v.publishedText = self.video.publishedText }
                 if v.authorThumb == nil { v.authorThumb = d.authorThumb ?? self.video.authorThumb }
                 v.isShort = self.video.isShort
@@ -325,6 +353,15 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func startPlayback(_ d: VideoDetails) {
+        if Settings.streamSource == .web {
+            pm.stop()
+            let start = Store.shared.resumePosition(d.video.videoId, length: d.video.lengthSeconds ?? video.lengthSeconds)
+            Store.shared.addHistory(video)
+            showWebPlayer(d.video.videoId, start: start)
+            updateQualityUI()
+            return
+        }
+        removeWebPlayer()
         let opts = Streams.options(for: d)
         guard let choice = Streams.preferred(opts) else {
             errorText = "Für dieses Video wurden keine abspielbaren Streams gefunden."
@@ -337,8 +374,94 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func updateQualityUI() {
-        audioCover.isHidden = !(pm.currentOption?.audioOnly ?? false)
+        audioCover.isHidden = webPlayer != nil || !(pm.currentOption?.audioOnly ?? false)
         table.reloadData()
+    }
+
+    // MARK: Weg ① – web player
+
+    private func showWebPlayer(_ id: String, start: Double) {
+        let w: WebPlayerView
+        if let existing = webPlayer {
+            w = existing
+        } else {
+            w = WebPlayerView(frame: videoBox.bounds)
+            w.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            w.onUpdate = { [weak self] in self?.webUpdated() }
+            w.onError = { [weak self] msg in self?.webFailed(msg) }
+            videoBox.addSubview(w)
+            webPlayer = w
+        }
+        w.isUserInteractionEnabled = !isMini
+        w.load(id, start: start)
+        if pm.speed != 1 { w.setRate(pm.speed) }
+    }
+
+    private func removeWebPlayer() {
+        guard let w = webPlayer else { return }
+        w.stop()
+        w.removeFromSuperview()
+        webPlayer = nil
+    }
+
+    private func webUpdated() {
+        guard let w = webPlayer, let id = w.videoId else { return }
+        if w.state == 0 {
+            Store.shared.updatePosition(id, 0)
+        } else if w.time > 0, Date().timeIntervalSince(lastWebSave) > 5 {
+            lastWebSave = Date()
+            Store.shared.updatePosition(id, w.time)
+        }
+        UIApplication.shared.isIdleTimerDisabled = w.isPlaying
+        let title = w.isPlaying ? "❚❚" : "▶︎"
+        if miniPlay.title(for: .normal) != title { miniPlay.setTitle(title, for: .normal) }
+        if isMini {
+            let f = w.duration > 0 ? CGFloat(w.time / w.duration) : 0
+            miniProgress.frame = CGRect(x: 0, y: view.bounds.height - 2, width: view.bounds.width * min(1, f), height: 2)
+        }
+    }
+
+    private func webFailed(_ msg: String) {
+        guard presentedViewController == nil else { return }
+        let a = UIAlertController(title: "Web-Player", message: msg, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Anderen Weg wählen", style: .default) { [weak self] _ in
+            self?.showSourceMenu()
+        })
+        a.addAction(UIAlertAction(title: "OK", style: .cancel, handler: nil))
+        present(a, animated: true, completion: nil)
+    }
+
+    private func saveCurrentPosition() {
+        if let w = webPlayer, let id = w.videoId {
+            if w.time > 0 { Store.shared.updatePosition(id, w.time) }
+        } else {
+            pm.saveProgress()
+        }
+    }
+
+    // MARK: Switching the playback path (①–④ and the older sources)
+
+    private func sourceEntries() -> [MenuEntry] {
+        let current = Settings.streamSource
+        return StreamSource.allCases.map { s in
+            MenuEntry(s.title, checked: s == current) { [weak self] in self?.switchSource(s) }
+        }
+    }
+
+    private func showSourceMenu() {
+        presentMenu(sourceEntries(), title: "Wiedergabe-Weg")
+    }
+
+    private func switchSource(_ s: StreamSource) {
+        if s == .server && (Settings.serverURL ?? "").isEmpty {
+            askServerURL { [weak self] ok in
+                if ok { self?.switchSource(s) }
+            }
+            return
+        }
+        saveCurrentPosition()
+        Settings.streamSource = s
+        loadDetails()
     }
 
     private func playbackFailed(_ msg: String) {
@@ -362,6 +485,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func qualityDetail() -> String {
+        if webPlayer != nil { return "Web-Player" }
         let label = pm.currentOption?.label ?? "–"
         if label.hasPrefix("Auto"), let r = currentResolution() { return "\(label) (\(r))" }
         return label
@@ -371,27 +495,37 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     private func showPlayerMenu() {
         var entries: [MenuEntry] = []
-        entries.append(MenuEntry.sub("Qualität", icon: "⚙", detail: qualityDetail()) { [weak self] in
-            guard let self = self else { return ("Qualität", []) }
-            let current = self.pm.currentOption?.label
-            let list = self.pm.options.map { o in
-                MenuEntry(o.label, checked: o.label == current) { [weak self] in
-                    self?.selectQuality(o)
-                }
-            }
-            return ("Qualität (wird gemerkt)", list)
+        let sources = sourceEntries()
+        entries.append(MenuEntry.sub("Wiedergabe-Weg", icon: "⇄", detail: Settings.streamSource.title) {
+            return ("Wiedergabe-Weg", sources)
         })
+        if webPlayer != nil {
+            entries.append(MenuEntry("Qualität", icon: "⚙", detail: "wählt der Web-Player"))
+        } else {
+            entries.append(MenuEntry.sub("Qualität", icon: "⚙", detail: qualityDetail()) { [weak self] in
+                guard let self = self else { return ("Qualität", []) }
+                let current = self.pm.currentOption?.label
+                let list = self.pm.options.map { o in
+                    MenuEntry(o.label, checked: o.label == current) { [weak self] in
+                        self?.selectQuality(o)
+                    }
+                }
+                return ("Qualität (wird gemerkt)", list)
+            })
+        }
         let speed = pm.speed
         entries.append(MenuEntry.sub("Wiedergabegeschwindigkeit", icon: "⏱", detail: speed == 1 ? "Normal" : Fmt.speed(speed)) {
             let speeds: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
             let list = speeds.map { s in
-                MenuEntry(s == 1 ? "Normal" : Fmt.speed(s), checked: s == PlayerManager.shared.speed) {
+                MenuEntry(s == 1 ? "Normal" : Fmt.speed(s), checked: s == PlayerManager.shared.speed) { [weak self] in
                     PlayerManager.shared.speed = s
+                    self?.webPlayer?.setRate(s)
                 }
             }
             return ("Wiedergabegeschwindigkeit", list)
         })
-        let captions = details?.captions ?? []
+        let captions = webPlayer != nil ? [] : (details?.captions ?? [])
+        let web = webPlayer != nil
         let activeURL = activeCaption?.url
         entries.append(MenuEntry.sub("Untertitel", icon: "💬", detail: activeCaption?.name ?? "Aus") { [weak self] in
             var list = [MenuEntry("Aus", checked: activeURL == nil) { [weak self] in self?.setCaption(nil) }]
@@ -400,7 +534,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                     self?.setCaption(t)
                 })
             }
-            if captions.isEmpty { list.append(MenuEntry("Keine Untertitel verfügbar")) }
+            if captions.isEmpty {
+                list.append(MenuEntry(web ? "Im Web-Player: CC-Knopf im Video" : "Keine Untertitel verfügbar"))
+            }
             _ = self
             return ("Untertitel", list)
         })
@@ -429,9 +565,17 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         var lines: [String] = []
         let source = details?.sourceName ?? ""
         lines.append("Quelle: " + (source.isEmpty ? "–" : source))
+        lines.append("Weg: " + Settings.streamSource.title)
+        if let w = webPlayer {
+            lines.append("Position: " + Fmt.duration(Int(w.time)) + " / " + Fmt.duration(Int(w.duration)))
+            let log = w.log.suffix(6)
+            lines.append(log.isEmpty ? "Keine Fehler." : "Letzte Meldungen:\n" + log.joined(separator: "\n"))
+            showAlert("Stream-Infos", lines.joined(separator: "\n"))
+            return
+        }
         lines.append("Qualität: " + qualityDetail())
         lines.append("Position: " + Fmt.duration(Int(pm.position)))
-        let log = pm.errorLog.suffix(6)
+        let log = pm.errorLog.suffix(8)
         lines.append(log.isEmpty ? "Keine Fehler." : "Letzte Meldungen:\n" + log.joined(separator: "\n"))
         showAlert("Stream-Infos", lines.joined(separator: "\n"))
     }
@@ -576,7 +720,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                        subscribed: Store.shared.isSubscribed(video.authorId),
                        favorite: Store.shared.isFavorite(video.videoId),
                        liked: liked,
-                       quality: pm.currentOption?.label,
+                       quality: webPlayer != nil ? "Web" : pm.currentOption?.label,
                        commentPreview: comments.first,
                        hasComments: details?.commentsToken != nil)
         cell.onChannel = { [weak self] in self?.openChannelFromPlayer() }

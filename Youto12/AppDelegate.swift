@@ -105,6 +105,7 @@ final class MainTabBarController: UITabBarController {
 
     func closePlayer() {
         guard let p = player else { return }
+        p.stopAll()
         PlayerManager.shared.stop()
         player = nil
         UIView.animate(withDuration: 0.2, animations: {

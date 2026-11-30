@@ -1,0 +1,32 @@
+name: Signatur-Test (Weg 2)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/solver/**"
+      - "tools/solvertest/**"
+      - "Youto12/Decipher.swift"
+      - ".github/workflows/solvertest.yml"
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "Video-ID"
+        required: false
+        default: "aqz-KE-bpKQ"
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Löser bauen (Safari 12)
+        run: sh tools/solver/build.sh
+
+      - name: Test kompilieren
+        run: swiftc -O tools/solvertest/main.swift Youto12/Decipher.swift -o solvertest
+
+      - name: Test ausführen
+        run: ./solvertest "${{ github.event.inputs.video || 'aqz-KE-bpKQ' }}"

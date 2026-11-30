@@ -325,7 +325,7 @@ final class InnerTube {
         }
     }
 
-    private struct Client {
+    struct Client {
         let context: JSONDict
         let headers: [String: String]
     }
@@ -335,7 +335,7 @@ final class InnerTube {
     private static let vrVersion = "1.62.27"
     private static let androidVersion = "20.10.38"
 
-    private let session: URLSession
+    let session: URLSession
     private var rssCache: [String: (Date, [Video])] = [:]
 
     private init() {
@@ -348,7 +348,7 @@ final class InnerTube {
         session = URLSession(configuration: c)
     }
 
-    private var web: Client {
+    var web: Client {
         return Client(context: ["clientName": "WEB", "clientVersion": InnerTube.webVersion,
                                 "hl": "de", "gl": Settings.region],
                       headers: ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
@@ -356,7 +356,7 @@ final class InnerTube {
                                 "X-Youtube-Client-Version": InnerTube.webVersion])
     }
 
-    private var ios: Client {
+    var ios: Client {
         return Client(context: ["clientName": "IOS", "clientVersion": InnerTube.iosVersion,
                                 "deviceMake": "Apple", "deviceModel": "iPhone16,2",
                                 "osName": "iPhone", "osVersion": "18.3.2.22D82",
@@ -386,7 +386,7 @@ final class InnerTube {
     }
 
     /// Ruft `done` auf einem Hintergrund-Thread auf (Parsen nicht im Main-Thread).
-    private func post(_ endpoint: String, _ client: Client, _ body: JSONDict,
+    func post(_ endpoint: String, _ client: Client, _ body: JSONDict,
                       done: @escaping (Result<JSONDict, Error>) -> Void) {
         guard let url = URL(string: "https://www.youtube.com/youtubei/v1/\(endpoint)?prettyPrint=false") else { return }
         var b = body
@@ -701,6 +701,13 @@ final class InnerTube {
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
         let source = Settings.streamSource
         let finish: (Result<VideoDetails, Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
+        switch source {
+        case .web: return webPlayerInfo(id, body, done: finish)
+        case .tv: return tvPlayer(id, done: finish)
+        case .potoken: return poTokenPlayer(id, done: finish)
+        case .server: return serverPlayer(id, done: finish)
+        default: break
+        }
         if source == .hls || source == .dash {
             iosPlayer(id, body, source: source, vr: nil, vrReason: nil, done: finish)
             return
@@ -793,6 +800,7 @@ final class InnerTube {
 
     /// Fresh stream URLs (itag → URL) of one client, for the local proxy when YouTube refuses a segment.
     func streamURLs(_ id: String, client: String, done: @escaping ([Int: URL]) -> Void) {
+        if altStreamURLs(id, client: client, done: done) { return }
         let c: Client
         switch client {
         case "ANDROID_VR": c = androidVR
@@ -886,13 +894,13 @@ final class InnerTube {
         }.resume()
     }
 
-    private static func unplayableReason(_ j: JSONDict) -> String? {
+    static func unplayableReason(_ j: JSONDict) -> String? {
         let status = J.path(j, "playabilityStatus", "status") as? String
         if status == "OK" { return nil }
         return (J.path(j, "playabilityStatus", "reason") as? String) ?? "Video nicht verfügbar (\(status ?? "?"))."
     }
 
-    private static func parsePlayer(_ j: JSONDict, id: String) -> VideoDetails? {
+    static func parsePlayer(_ j: JSONDict, id: String) -> VideoDetails? {
         guard let vd = j["videoDetails"] as? JSONDict else { return nil }
         var v = Video(videoId: (vd["videoId"] as? String) ?? id, title: (vd["title"] as? String) ?? "")
         v.author = vd["author"] as? String

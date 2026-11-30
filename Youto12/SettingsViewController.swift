@@ -3,7 +3,7 @@ import UIKit
 final class SettingsViewController: UITableViewController {
     private enum Row {
         case login, pasteCookies, account, importSubs, logout
-        case quality, background, streamSource
+        case quality, background, streamSource, server
         case region, saveHistory, clearSearches, clearHistory
         case version
     }
@@ -18,8 +18,8 @@ final class SettingsViewController: UITableViewController {
     }
 
     private let baseSections: [(title: String, rows: [Row], footer: String?)] = [
-        ("Wiedergabe", [.quality, .background, .streamSource],
-         "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst. Stream-Quelle: Bleiben Videos hängen, probiere eine andere Quelle."),
+        ("Wiedergabe", [.quality, .background, .streamSource, .server],
+         "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst.\n\nWiedergabe-Weg (auch im Video unter ⚙ umschaltbar):\n① Web-Player: YouTubes eigener Player, kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe und Qualitätswahl.\n② TV-Client: entschlüsselt die Signaturen selbst, kein PO-Token nötig (Test).\n③ PO-Token: lässt YouTubes Bot-Prüfung laufen und hängt das Token an die Streams (Test).\n④ Eigener Server: Invidious auf deinem PC/Raspberry Pi, z. B. http://192.168.1.20:3000."),
         ("Inhalte", [.region, .saveHistory, .clearSearches, .clearHistory],
          "Ohne Anmeldung basiert „Für dich“ auf der Startseite auf deinem Verlauf."),
         ("Info", [.version],
@@ -98,8 +98,12 @@ final class SettingsViewController: UITableViewController {
             cell.detailTextLabel?.text = Settings.lastQualityLabel ?? Settings.quality.title
             cell.accessoryType = .disclosureIndicator
         case .streamSource:
-            cell.textLabel?.text = "Stream-Quelle"
+            cell.textLabel?.text = "Wiedergabe-Weg"
             cell.detailTextLabel?.text = Settings.streamSource.title
+            cell.accessoryType = .disclosureIndicator
+        case .server:
+            cell.textLabel?.text = "Eigener Server (④)"
+            cell.detailTextLabel?.text = Settings.serverURL ?? "–"
             cell.accessoryType = .disclosureIndicator
         case .background:
             cell.textLabel?.text = "Hintergrund-Wiedergabe"
@@ -156,6 +160,7 @@ final class SettingsViewController: UITableViewController {
         case .logout: confirm("Abmelden?", button: "Abmelden") { Account.logout() }
         case .quality: chooseQuality(cell)
         case .streamSource: chooseStreamSource()
+        case .server: askServerURL { [weak self] _ in self?.tableView.reloadData() }
         case .region: chooseRegion(cell)
         case .clearSearches: confirm("Suchverlauf löschen?") { Store.shared.clearSearches() }
         case .clearHistory: confirm("Wiedergabeverlauf löschen?") { Store.shared.clearHistory() }
@@ -181,11 +186,18 @@ final class SettingsViewController: UITableViewController {
     private func chooseStreamSource() {
         let entries = StreamSource.allCases.map { s in
             MenuEntry(s.title, checked: s == Settings.streamSource) { [weak self] in
+                if s == .server && (Settings.serverURL ?? "").isEmpty {
+                    self?.askServerURL { ok in
+                        if ok { Settings.streamSource = s }
+                        self?.tableView.reloadData()
+                    }
+                    return
+                }
                 Settings.streamSource = s
                 self?.tableView.reloadData()
             }
         }
-        presentMenu(entries, title: "Stream-Quelle")
+        presentMenu(entries, title: "Wiedergabe-Weg")
     }
 
     private func chooseRegion(_ source: UIView?) {
@@ -281,5 +293,41 @@ final class SettingsViewController: UITableViewController {
                 }
             }
         }
+    }
+}
+
+extension UIViewController {
+    /// Asks for the address of the own server (Invidious) for Weg ④. `done(true)` when one was saved.
+    func askServerURL(done: @escaping (Bool) -> Void) {
+        let a = UIAlertController(title: "Eigener Server",
+                                  message: "Adresse deiner Invidious-Instanz, z. B. http://192.168.1.20:3000. Der Server lädt die Videos und reicht sie an die App weiter (local=true).",
+                                  preferredStyle: .alert)
+        a.addTextField { tf in
+            tf.text = Settings.serverURL ?? "http://"
+            tf.keyboardType = .URL
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+            tf.clearButtonMode = .whileEditing
+        }
+        a.addAction(UIAlertAction(title: "Abbrechen", style: .cancel) { _ in done(false) })
+        if Settings.serverURL != nil {
+            a.addAction(UIAlertAction(title: "Entfernen", style: .destructive) { _ in
+                Settings.serverURL = nil
+                if Settings.streamSource == .server { Settings.streamSource = .auto }
+                done(false)
+            })
+        }
+        a.addAction(UIAlertAction(title: "Speichern", style: .default) { [weak a] _ in
+            var t = (a?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            while t.hasSuffix("/") { t.removeLast() }
+            if !t.isEmpty && !t.lowercased().hasPrefix("http") { t = "http://" + t }
+            guard let u = URL(string: t), u.host != nil else {
+                done(false)
+                return
+            }
+            Settings.serverURL = t
+            done(true)
+        })
+        present(a, animated: true, completion: nil)
     }
 }

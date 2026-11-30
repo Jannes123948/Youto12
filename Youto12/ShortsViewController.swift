@@ -302,6 +302,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         super.viewDidAppear(animated)
         isVisible = true
         PlayerManager.shared.player.pause()
+        NotificationCenter.default.post(name: .pauseMainPlayer, object: nil)
         if mode == .fixed && current < 0 && !items.isEmpty {
             collection.layoutIfNeeded()
             let i = min(startIndex, items.count - 1)
