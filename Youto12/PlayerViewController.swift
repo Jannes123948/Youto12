@@ -179,6 +179,12 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                                                          queue: .main) { [weak self] _ in self?.tick() }
         pm.onFailure = { [weak self] msg in self?.playbackFailed(msg) }
         pm.onReloaded = { [weak self] in self?.updateQualityUI() }
+        pm.onNeedsWebReload = { [weak self] t in
+            guard let self = self, let d = self.details, self.webPlayer == nil else { return }
+            self.pm.player.pause()
+            self.showWebPlayer(d.video.videoId, start: t)
+            self.updateQualityUI()
+        }
         setMini(isMini)
         loadDetails()
     }
@@ -374,7 +380,11 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func updateQualityUI() {
-        audioCover.isHidden = webPlayer != nil || !(pm.currentOption?.audioOnly ?? false)
+        if let w = webPlayer {
+            audioCover.isHidden = w.alpha >= 1        // thumbnail while the web player fetches the stream
+        } else {
+            audioCover.isHidden = !(pm.currentOption?.audioOnly ?? false)
+        }
         table.reloadData()
     }
 
@@ -389,12 +399,40 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             w.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             w.onUpdate = { [weak self] in self?.webUpdated() }
             w.onError = { [weak self] msg in self?.webFailed(msg) }
+            w.onDirectSource = { [weak self] u, t, dur in self?.handOffToNative(u, at: t, duration: dur) }
             videoBox.addSubview(w)
             webPlayer = w
         }
         w.isUserInteractionEnabled = !isMini
+        // YouTube's player only fetches the stream (muted, invisible); the iOS player shows it.
+        // Without a direct address after 12 s, the web player itself stays (with sound).
+        w.alpha = 0.01
         w.load(id, start: start)
         if pm.speed != 1 { w.setRate(pm.speed) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self, weak w] in
+            guard let self = self, let w = w, self.webPlayer === w, w.videoId == id, w.alpha < 1 else { return }
+            w.alpha = 1
+            w.unmute()
+            self.updateQualityUI()
+        }
+    }
+
+    /// Weg ①: continue with the stream address from YouTube's web player in the normal iOS player
+    /// (full screen, aspect ratio, background playback and picture in picture as usual).
+    private func handOffToNative(_ url: URL, at t: Double, duration: Double) {
+        guard let w = webPlayer, var d = details, w.videoId == d.video.videoId else { return }
+        // another length than the video: probably an ad, wait for the real video
+        if let len = d.video.lengthSeconds ?? video.lengthSeconds, len > 0, duration > 0,
+           abs(duration - Double(len)) > 5 { return }
+        let log = w.log
+        w.pause()
+        removeWebPlayer()
+        d.sourceName = "① Web-Player → iOS-Player"
+        details = d
+        let o = StreamOption(label: "Web-Stream", kind: .url(url), height: 0, audioOnly: false)
+        pm.play(d, options: [o], option: o, startAt: t)
+        for l in log.suffix(3) { pm.note(l) }
+        updateQualityUI()
     }
 
     private func removeWebPlayer() {

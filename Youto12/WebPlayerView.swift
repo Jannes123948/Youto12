@@ -16,6 +16,8 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
     /// called about once per second and on every state change (main thread)
     var onUpdate: (() -> Void)?
     var onError: ((String) -> Void)?
+    /// direct stream address of YouTube's player (no MSE on iOS 12 → normal URL): url, position, duration
+    var onDirectSource: ((URL, Double, Double) -> Void)?
     /// true: the mobile site m.youtube.com instead of the embedded player (fallback when embedding is refused)
     private(set) var mobile = false
     private var startTime: Double = 0
@@ -39,6 +41,8 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
         uc.add(WeakMessageHandler(self), name: "yt")
         // m.youtube.com fallback: report the <video> element like the embedded player does, show only the video
         uc.addUserScript(WKUserScript(source: WebPlayerView.mobileScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        // in every frame (also YouTube's embed iframe): report the address of the playing <video>
+        uc.addUserScript(WKUserScript(source: WebPlayerView.sourceScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
         backgroundColor = .black
         web.isOpaque = false
         web.backgroundColor = .black
@@ -85,6 +89,7 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
     func play() { run(mobile ? "ytv() && ytv().play()" : "player && player.playVideo()") }
     func pause() { run(mobile ? "ytv() && ytv().pause()" : "player && player.pauseVideo()") }
     func toggle() { if isPlaying { pause() } else { play() } }
+    func unmute() { run(mobile ? "ytv() && (ytv().muted = false)" : "player && player.unMute()") }
     func seek(to t: Double) {
         run(mobile ? "ytv() && (ytv().currentTime = \(max(0, t)))" : "player && player.seekTo(\(max(0, t)), true)")
     }
@@ -128,6 +133,13 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
                 return
             }
             onError?(msg)
+        case "src":
+            guard let s = m["u"] as? String, let u = URL(string: s) else { return }
+            let t = (m["t"] as? Double) ?? time
+            let d = (m["d"] as? Double) ?? 0
+            addLog(String(format: "Stream-Adresse erhalten (%@, %.0f s)", u.host ?? "?", d))
+            onDirectSource?(u, t, d)
+            return
         case "js":
             addLog("JS: " + ((m["m"] as? String) ?? "?"))
         default:
@@ -148,6 +160,23 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         addLog("Laden fehlgeschlagen: " + error.localizedDescription)
     }
+
+    private static let sourceScript = """
+    (function(){
+      if (!/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname)) return;
+      var sent = '';
+      function send(o){ try { window.webkit.messageHandlers.yt.postMessage(o) } catch(e) {} }
+      setInterval(function(){
+        var v = document.querySelector('video');
+        if (!v) return;
+        var s = v.currentSrc || v.src || '';
+        if (!s || s === sent || !/^https?:/.test(s) || v.currentTime < 0.3) return;
+        if (document.querySelector('.ad-showing, .ad-interrupting')) return;
+        sent = s;
+        send({e:'src', u:s, t:v.currentTime, d:v.duration || 0});
+      }, 500);
+    })();
+    """
 
     private static let mobileScript = """
     (function(){

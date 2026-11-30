@@ -14,7 +14,7 @@ enum WebPlayerPage {
         window.onerror=function(m){send({e:'js',m:String(m)})};
         function onYouTubeIframeAPIReady(){
           player=new YT.Player('p',{width:'100%',height:'100%',videoId:'\(id)',
-            playerVars:{playsinline:1,autoplay:1,start:\(start),rel:0,modestbranding:1,fs:1,iv_load_policy:3,
+            playerVars:{playsinline:1,autoplay:1,mute:1,start:\(start),rel:0,modestbranding:1,fs:1,iv_load_policy:3,
                         origin:'\(origin)',widget_referrer:'\(origin)'},
             events:{
               onReady:function(e){ready=true;send({e:'ready',d:player.getDuration()});e.target.playVideo()},

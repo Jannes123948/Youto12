@@ -108,6 +108,8 @@ final class PlayerManager: NSObject {
     /// Error log of the current stream (for "Stream info")
     private(set) var errorLog: [String] = []
     var onReloaded: (() -> Void)?
+    /// Weg ①: the stream comes from YouTube's web player, so a reload goes through it again (position)
+    var onNeedsWebReload: ((Double) -> Void)?
     private var recovering = false
     /// HTTP 403 seen: reload even if the audio keeps playing (video image is already black then)
     private var forceRecovery = false
@@ -196,6 +198,12 @@ final class PlayerManager: NSObject {
         if speed != 1 { player.rate = speed }
         loadArtwork(for: d.video)
         updateNowPlaying()
+    }
+
+    /// Adds a line to the messages shown in "Stream-Infos"
+    func note(_ line: String) {
+        errorLog.append(line)
+        if errorLog.count > 30 { errorLog.removeFirst(errorLog.count - 30) }
     }
 
     func switchTo(_ option: StreamOption) {
@@ -299,6 +307,11 @@ final class PlayerManager: NSObject {
         let label = currentOption?.label
         let id = d.video.videoId
         errorLog.append("Neu laden bei \(Fmt.duration(Int(t))) (Versuch \(recoveries))")
+        if Settings.streamSource == .web, let reload = onNeedsWebReload {
+            recovering = false
+            reload(t)
+            return
+        }
         InnerTube.shared.player(id) { [weak self] r in
             guard let self = self else { return }
             self.recovering = false
