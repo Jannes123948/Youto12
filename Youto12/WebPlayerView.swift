@@ -16,6 +16,9 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
     /// called about once per second and on every state change (main thread)
     var onUpdate: (() -> Void)?
     var onError: ((String) -> Void)?
+    /// true: the mobile site m.youtube.com instead of the embedded player (fallback when embedding is refused)
+    private(set) var mobile = false
+    private var startTime: Double = 0
 
     var isPlaying: Bool { return state == 1 || state == 3 }
 
@@ -34,6 +37,8 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
         web = WKWebView(frame: CGRect(origin: .zero, size: frame.size), configuration: cfg)
         super.init(frame: frame)
         uc.add(WeakMessageHandler(self), name: "yt")
+        // m.youtube.com fallback: report the <video> element like the embedded player does, show only the video
+        uc.addUserScript(WKUserScript(source: WebPlayerView.mobileScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         backgroundColor = .black
         web.isOpaque = false
         web.backgroundColor = .black
@@ -59,18 +64,37 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
         duration = 0
         state = -1
         log = []
+        startTime = start
+        mobile = false
+        web.customUserAgent = nil
         let html = WebPlayerPage.html(id: safe, start: Int(max(0, start)), origin: WebPlayerView.origin)
         web.loadHTMLString(html, baseURL: URL(string: WebPlayerView.origin + "/"))
     }
 
-    func play() { run("player && player.playVideo()") }
-    func pause() { run("player && player.pauseVideo()") }
+    /// Fallback: the mobile YouTube site with only its video visible (for videos that refuse embedding).
+    func loadMobile() {
+        guard let id = videoId,
+              let url = URL(string: "https://m.youtube.com/watch?v=\(id)&t=\(Int(max(time, startTime)))s") else { return }
+        mobile = true
+        state = -1
+        addLog("Wechsel zu m.youtube.com")
+        web.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 12_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1"
+        web.load(URLRequest(url: url))
+    }
+
+    func play() { run(mobile ? "ytv() && ytv().play()" : "player && player.playVideo()") }
+    func pause() { run(mobile ? "ytv() && ytv().pause()" : "player && player.pauseVideo()") }
     func toggle() { if isPlaying { pause() } else { play() } }
-    func seek(to t: Double) { run("player && player.seekTo(\(max(0, t)), true)") }
-    func setRate(_ r: Float) { run("player && player.setPlaybackRate(\(r))") }
+    func seek(to t: Double) {
+        run(mobile ? "ytv() && (ytv().currentTime = \(max(0, t)))" : "player && player.seekTo(\(max(0, t)), true)")
+    }
+    func setRate(_ r: Float) {
+        run(mobile ? "ytv() && (ytv().playbackRate = \(r))" : "player && player.setPlaybackRate(\(r))")
+    }
 
     func stop() {
-        run("player && player.stopVideo()")
+        run(mobile ? "ytv() && ytv().pause()" : "player && player.stopVideo()")
+        mobile = false
         web.loadHTMLString("<html><body style='background:#000'></body></html>", baseURL: nil)
         videoId = nil
         state = -1
@@ -99,6 +123,10 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
             let code = (m["code"] as? Int) ?? -1
             let msg = WebPlayerView.message(code)
             addLog("Fehler \(code): \(msg)")
+            if !mobile && [101, 150, 152, 153, -1].contains(code) {
+                loadMobile()
+                return
+            }
             onError?(msg)
         case "js":
             addLog("JS: " + ((m["m"] as? String) ?? "?"))
@@ -121,12 +149,31 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
         addLog("Laden fehlgeschlagen: " + error.localizedDescription)
     }
 
+    private static let mobileScript = """
+    (function(){
+      if (location.hostname !== 'm.youtube.com') return;
+      window.ytv = function(){ return document.querySelector('video'); };
+      function send(o){ try { window.webkit.messageHandlers.yt.postMessage(o) } catch(e) {} }
+      var css = document.createElement('style');
+      css.textContent = '#player-container-id,#player,.player-container{position:fixed!important;top:0!important;left:0!important;' +
+        'width:100vw!important;height:100vh!important;z-index:2147483646!important;background:#000!important}' +
+        'video{object-fit:contain!important}ytm-mobile-topbar-renderer,header{display:none!important}body{overflow:hidden!important}';
+      document.documentElement.appendChild(css);
+      setInterval(function(){
+        var v = ytv();
+        if (!v) return;
+        var s = v.ended ? 0 : (v.paused ? 2 : (v.readyState < 3 ? 3 : 1));
+        send({e:'time', t:v.currentTime||0, d:v.duration||0, s:s});
+      }, 1000);
+    })();
+    """
+
     private static func message(_ code: Int) -> String {
         switch code {
         case 2: return "Ungültige Video-ID."
         case 5: return "Der Web-Player kann dieses Video nicht abspielen (HTML5-Fehler)."
         case 100: return "Video nicht gefunden oder privat."
-        case 101, 150: return "Der Kanal erlaubt das Einbetten dieses Videos nicht. Bitte eine andere Stream-Quelle wählen."
+        case 101, 150: return "YouTube verweigert dieses Video im eingebetteten Player (Fehler \(code): Einbetten verboten oder Bot-Prüfung)."
         case 152, 153: return "YouTube lehnt den eingebetteten Player ab (Fehler \(code))."
         case -1: return "Der Web-Player von YouTube konnte nicht geladen werden."
         default: return "Fehler \(code) im Web-Player."
