@@ -22,6 +22,8 @@ final class LocalProxy {
         /// client whose URL is currently used (can change, see `switchClient`)
         var client: String
         let itag: Int
+        /// itag + language (`DashFormat.trackKey`): the same itag exists once per audio language
+        let track: String
         let isAudio: Bool
     }
 
@@ -103,10 +105,10 @@ final class LocalProxy {
     }
 
     /// Registers a track; returns the key used in the segment URLs.
-    func register(url: URL, videoId: String, client: String, itag: Int, isAudio: Bool) -> String {
-        let key = "\(videoId)-\(client)-\(itag)".replacingOccurrences(of: "/", with: "_")
+    func register(url: URL, videoId: String, client: String, itag: Int, track: String, isAudio: Bool) -> String {
+        let key = "\(videoId)-\(client)-\(track)".replacingOccurrences(of: "/", with: "_")
         lock.lock()
-        streams[key] = Stream(url: url, videoId: videoId, client: client, itag: itag, isAudio: isAudio)
+        streams[key] = Stream(url: url, videoId: videoId, client: client, itag: itag, track: track, isAudio: isAudio)
         if streams.count > 400 { streams = streams.filter { $0.value.videoId == videoId } }
         lock.unlock()
         return key
@@ -305,7 +307,7 @@ final class LocalProxy {
             guard let self = self else { return }
             self.lock.lock()
             for (key, s) in self.streams where s.videoId == videoId && s.client == client {
-                if let u = urls[s.itag], LocalProxy.sameFile(u, s.url) { self.streams[key]?.url = u }
+                if let u = urls[s.track], LocalProxy.sameFile(u, s.url) { self.streams[key]?.url = u }
             }
             self.lastRefresh[k] = Date()
             let list = self.waiting.removeValue(forKey: k) ?? []
@@ -356,7 +358,7 @@ final class LocalProxy {
             self.lock.lock()
             var moved = 0
             for (key, s) in self.streams where s.videoId == videoId && s.client == current {
-                if let u = urls[s.itag], LocalProxy.sameFile(u, s.url) {
+                if let u = urls[s.track], LocalProxy.sameFile(u, s.url) {
                     self.streams[key]?.url = u
                     self.streams[key]?.client = n
                     moved += 1

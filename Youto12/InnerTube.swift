@@ -803,7 +803,7 @@ final class InnerTube {
     }
 
     /// Fresh stream URLs (itag → URL) of one client, for the local proxy when YouTube refuses a segment.
-    func streamURLs(_ id: String, client: String, done: @escaping ([Int: URL]) -> Void) {
+    func streamURLs(_ id: String, client: String, done: @escaping ([String: URL]) -> Void) {
         if altStreamURLs(id, client: client, done: done) { return }
         let c: Client
         switch client {
@@ -813,9 +813,9 @@ final class InnerTube {
         }
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
         post("player", c, body) { r in
-            var out: [Int: URL] = [:]
+            var out: [String: URL] = [:]
             if case .success(let j) = r, InnerTube.unplayableReason(j) == nil, let d = InnerTube.parsePlayer(j, id: id) {
-                for f in d.dash { out[f.itag] = f.url }
+                for f in d.dash { out[f.trackKey] = f.url }
             }
             done(out)
         }
@@ -939,22 +939,9 @@ final class InnerTube {
                                 languageCode: (t["languageCode"] as? String) ?? "",
                                 url: url, isAuto: (t["kind"] as? String) == "asr")
         }
-        // Bei mehreren Tonspuren (Synchronisationen) nur die Standardspur behalten
-        let defaults = Set(adaptive.compactMap { f -> Int? in
-            guard (J.path(f, "audioTrack", "audioIsDefault") as? Bool) == true else { return nil }
-            return f["itag"] as? Int
-        })
-        if !defaults.isEmpty {
-            var seen = Set<Int>()
-            d.dash = zip(adaptive, adaptive.map { dashFormat($0) }).compactMap { pair -> DashFormat? in
-                guard let f = pair.1 else { return nil }
-                if f.isAudio {
-                    let isDefault = (J.path(pair.0, "audioTrack", "audioIsDefault") as? Bool) ?? true
-                    if !isDefault || seen.contains(f.itag) { return nil }
-                    seen.insert(f.itag)
-                }
-                return f
-            }
+        // Several audio languages (dubs, AI dubbing): all stay, DashHLS offers up to 4 (see AudioTracks)
+        if let best = AudioTracks.pick(d.dash.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }).first {
+            d.audioURL = best.url
         }
         return d
     }

@@ -174,6 +174,91 @@ struct DashFormat {
     let indexEnd: Int
 }
 
+extension DashFormat {
+    /// Tags of an audio track from the `xtags` parameter of its URL, e.g. "acont=dubbed-auto:lang=de"
+    /// (acont: original, dubbed, dubbed-auto = AI dubbing; drc/vb = compressed/voice-boost variants).
+    var audioTags: [String: String] {
+        guard isAudio, let v = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "xtags" })?.value else { return [:] }
+        var out: [String: String] = [:]
+        for part in v.components(separatedBy: ":") {
+            let kv = part.components(separatedBy: "=")
+            if kv.count == 2 { out[kv[0]] = kv[1] }
+        }
+        return out
+    }
+
+    var language: String? { return audioTags["lang"] }
+    var audioKind: String? { return audioTags["acont"] }
+    var isAudioVariant: Bool { return audioTags["drc"] != nil || audioTags["vb"] != nil }
+
+    /// Unique per file of a video (the same itag exists once per language)
+    var trackKey: String {
+        let t = audioTags
+        guard !t.isEmpty else { return "\(itag)" }
+        return "\(itag)/\(t["lang"] ?? "")" + (t["drc"] != nil ? "/drc" : "") + (t["vb"] != nil ? "/vb" : "")
+    }
+
+    /// e.g. "Deutsch (KI-Synchronisation)"
+    var trackName: String {
+        guard let lang = language, !lang.isEmpty else { return "Ton" }
+        let name = Locale(identifier: "de_DE").localizedString(forIdentifier: lang)
+            ?? Locale(identifier: "de_DE").localizedString(forLanguageCode: lang) ?? lang
+        switch audioKind {
+        case "original"?: return name + " (Original)"
+        case "dubbed-auto"?: return name + " (KI-Synchronisation)"
+        case "dubbed"?: return name + " (synchronisiert)"
+        default: return name
+        }
+    }
+}
+
+/// Choice of the audio track(s) for videos with several languages (YouTube dubs, also AI dubbing).
+enum AudioTracks {
+    /// "auto" = German if there is a German track, otherwise the original; "original"; or a language code.
+    /// Set by the app from `Settings.audioLanguage`.
+    static var preference = "auto"
+
+    /// One track per language, without drc/voice-boost variants, at most 4 (preferred first).
+    static func pick(_ audios: [DashFormat]) -> [DashFormat] {
+        let plain = audios.filter { !$0.isAudioVariant }
+        let source = plain.isEmpty ? audios : plain
+        var best: [String: DashFormat] = [:]
+        for a in source {
+            let k = a.language ?? ""
+            if let o = best[k], o.bitrate >= a.bitrate { continue }
+            best[k] = a
+        }
+        let sorted = best.values.sorted { (score($0), -$0.bitrate) < (score($1), -$1.bitrate) }
+        return Array(sorted.prefix(4))
+    }
+
+    private static func score(_ f: DashFormat) -> Int {
+        let lang = (f.language ?? "").lowercased(), kind = f.audioKind ?? ""
+        let pref = preference.lowercased()
+        switch pref {
+        case "original":
+            if kind == "original" { return 0 }
+        case "auto":
+            if lang == "de" || lang.hasPrefix("de-") { return 0 }
+            if kind == "original" { return 1 }
+        default:
+            if lang == pref || lang.hasPrefix(pref + "-") { return 0 }
+        }
+        if kind == "original" { return 2 }
+        if lang == "de" || lang.hasPrefix("de-") { return 3 }
+        if lang == "en" || lang.hasPrefix("en-") { return 4 }
+        if lang.isEmpty { return 5 }
+        return 9
+    }
+
+    /// Code to remember when the user picks a track ("original" for the original, otherwise the language)
+    static func preferenceCode(language: String?, displayName: String) -> String {
+        if displayName.contains("Original") { return "original" }
+        return (language ?? "auto").components(separatedBy: "-").first ?? "auto"
+    }
+}
+
 /// Builds HLS playlists from DASH tracks: reads the segment index (sidx) of each track
 /// and describes the segments as byte ranges (#EXT-X-BYTERANGE, fMP4 with #EXT-X-MAP).
 enum DashHLS {
@@ -184,9 +269,9 @@ enum DashHLS {
                       done: @escaping (HLSMaster?) -> Void) {
         let proxy = LocalProxy.shared.baseURL
         let videos = formats.filter { !$0.isAudio && $0.codecs.hasPrefix("avc1") }
-        let audio = formats.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }
-            .sorted { $0.bitrate > $1.bitrate }.first
-        guard let a = audio, !videos.isEmpty else {
+        // several languages (dubs): one EXT-X-MEDIA per track, the preferred one first and DEFAULT
+        let tracks = AudioTracks.pick(formats.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") })
+        guard let a = tracks.first, !videos.isEmpty else {
             done(nil)
             return
         }
@@ -197,10 +282,10 @@ enum DashHLS {
             byLabel[v.label] = v
         }
         let chosen = Array(byLabel.values)
-        let all = chosen + [a]
+        let all = chosen + tracks
         let group = DispatchGroup()
         let lock = NSLock()
-        var playlists: [Int: String] = [:]
+        var playlists: [String: String] = [:]
         for f in all {
             group.enter()
             segments(f, session: session) { segs in
@@ -208,19 +293,19 @@ enum DashHLS {
                     var base: String?
                     if let p = proxy {
                         let key = LocalProxy.shared.register(url: f.url, videoId: videoId, client: client,
-                                                             itag: f.itag, isAudio: f.isAudio)
+                                                             itag: f.itag, track: f.trackKey, isAudio: f.isAudio)
                         base = p + "/s/" + key
                     }
                     let text = mediaPlaylist(f, segs, proxy: base)
                     lock.lock()
-                    playlists[f.itag] = text
+                    playlists[f.trackKey] = text
                     lock.unlock()
                 }
                 group.leave()
             }
         }
         group.notify(queue: .global()) {
-            guard let audioText = playlists[a.itag] else {
+            guard let audioText = playlists[a.trackKey] else {
                 done(nil)
                 return
             }
@@ -229,12 +314,22 @@ enum DashHLS {
                 "#EXTM3U",
                 "#EXT-X-VERSION:7",
                 "#EXT-X-INDEPENDENT-SEGMENTS",
-                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Ton\",DEFAULT=YES,AUTOSELECT=YES,URI=\"\(scheme)://dash/audio.m3u8\""
             ]
+            var header = header
+            for (i, t) in tracks.enumerated() {
+                guard i == 0 || playlists[t.trackKey] != nil else { continue }
+                let file = i == 0 ? "audio.m3u8" : "audio\(i).m3u8"
+                if i > 0 { media[file] = playlists[t.trackKey] }
+                let lang = t.language.map { ",LANGUAGE=\"\($0)\"" } ?? ""
+                let name = tracks.count > 1 ? t.trackName : "Ton"
+                header.append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"\(name)\"\(lang),"
+                    + (i == 0 ? "DEFAULT=YES,AUTOSELECT=YES" : "DEFAULT=NO,AUTOSELECT=NO")
+                    + ",URI=\"\(scheme)://dash/\(file)\"")
+            }
             var variants: [HLSMaster.Variant] = []
             var portrait = false
             for v in chosen.sorted(by: { (min($0.width, $0.height), $0.label) > (min($1.width, $1.height), $1.label) }) {
-                guard let text = playlists[v.itag] else { continue }
+                guard let text = playlists[v.trackKey] else { continue }
                 let name = "video\(v.itag).m3u8"
                 media[name] = text
                 let info = "#EXT-X-STREAM-INF:BANDWIDTH=\(v.bitrate + a.bitrate),CODECS=\"\(v.codecs),\(a.codecs)\",RESOLUTION=\(v.width)x\(v.height),AUDIO=\"aud\""

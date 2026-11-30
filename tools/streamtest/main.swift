@@ -77,10 +77,10 @@ func fetchFormats(_ id: String, _ client: String) -> [DashFormat] {
 /// Stand-in for the app's InnerTube (only what Proxy.swift needs).
 final class InnerTube {
     static let shared = InnerTube()
-    func streamURLs(_ id: String, client: String, done: @escaping ([Int: URL]) -> Void) {
+    func streamURLs(_ id: String, client: String, done: @escaping ([String: URL]) -> Void) {
         DispatchQueue.global().async {
-            var m: [Int: URL] = [:]
-            for f in fetchFormats(id, client) { m[f.itag] = f.url }
+            var m: [String: URL] = [:]
+            for f in fetchFormats(id, client) { m[f.trackKey] = f.url }
             log("Proxy holt frische URLs: \(m.count)")
             done(m)
         }

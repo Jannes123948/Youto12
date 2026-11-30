@@ -122,4 +122,147 @@ enum Icons {
         stroke(p, 1.7)
         stroke(UIBezierPath(ovalIn: CGRect(x: 9.5, y: 9.5, width: 7, height: 7)), 1.8)
     }
+
+    // MARK: Button and menu symbols (instead of text characters: those sit too high and get an underline
+    // when the iOS setting "Button Shapes" is on)
+
+    static let chevronDown: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 6, y: 10))
+        p.addLine(to: CGPoint(x: 13, y: 17))
+        p.addLine(to: CGPoint(x: 20, y: 10))
+        stroke(p, 2.4)
+    }
+
+    static let close: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 7, y: 7))
+        p.addLine(to: CGPoint(x: 19, y: 19))
+        p.move(to: CGPoint(x: 19, y: 7))
+        p.addLine(to: CGPoint(x: 7, y: 19))
+        stroke(p, 2.2)
+    }
+
+    static let more: UIImage = make {
+        for y in [6, 13, 20] as [CGFloat] {
+            UIBezierPath(ovalIn: CGRect(x: 11.2, y: y - 1.8, width: 3.6, height: 3.6)).fill()
+        }
+    }
+
+    static let play: UIImage = make {
+        let t = UIBezierPath()
+        t.move(to: CGPoint(x: 8, y: 5))
+        t.addLine(to: CGPoint(x: 8, y: 21))
+        t.addLine(to: CGPoint(x: 21, y: 13))
+        t.close()
+        t.fill()
+    }
+
+    static let pause: UIImage = make {
+        UIBezierPath(roundedRect: CGRect(x: 7, y: 5, width: 4, height: 16), cornerRadius: 1).fill()
+        UIBezierPath(roundedRect: CGRect(x: 15, y: 5, width: 4, height: 16), cornerRadius: 1).fill()
+    }
+
+    static let info: UIImage = make {
+        stroke(UIBezierPath(ovalIn: CGRect(x: 3, y: 3, width: 20, height: 20)), 2)
+        UIBezierPath(ovalIn: CGRect(x: 11.8, y: 7, width: 2.4, height: 2.4)).fill()
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 13, y: 12))
+        p.addLine(to: CGPoint(x: 13, y: 18.5))
+        stroke(p, 2.2)
+    }
+
+    static let swap: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 4, y: 9))
+        p.addLine(to: CGPoint(x: 21, y: 9))
+        p.move(to: CGPoint(x: 17, y: 5))
+        p.addLine(to: CGPoint(x: 21, y: 9))
+        p.addLine(to: CGPoint(x: 17, y: 13))
+        p.move(to: CGPoint(x: 22, y: 18))
+        p.addLine(to: CGPoint(x: 5, y: 18))
+        p.move(to: CGPoint(x: 9, y: 14))
+        p.addLine(to: CGPoint(x: 5, y: 18))
+        p.addLine(to: CGPoint(x: 9, y: 22))
+        stroke(p, 2)
+    }
+
+    static let speed: UIImage = make {
+        let arc = UIBezierPath(arcCenter: CGPoint(x: 13, y: 16), radius: 10, startAngle: .pi * 0.85, endAngle: .pi * 2.15, clockwise: true)
+        stroke(arc, 2)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 13, y: 16))
+        p.addLine(to: CGPoint(x: 18.5, y: 10))
+        stroke(p, 2.2)
+        UIBezierPath(ovalIn: CGRect(x: 11, y: 14, width: 4, height: 4)).fill()
+    }
+
+    static let captions: UIImage = make {
+        stroke(UIBezierPath(roundedRect: CGRect(x: 2.5, y: 5.5, width: 21, height: 15), cornerRadius: 3), 2)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 6.5, y: 13))
+        p.addLine(to: CGPoint(x: 11, y: 13))
+        p.move(to: CGPoint(x: 13.5, y: 13))
+        p.addLine(to: CGPoint(x: 19.5, y: 13))
+        p.move(to: CGPoint(x: 6.5, y: 16.5))
+        p.addLine(to: CGPoint(x: 15, y: 16.5))
+        stroke(p, 1.8)
+    }
+
+    static let audio: UIImage = make {
+        let s = UIBezierPath()
+        s.move(to: CGPoint(x: 3, y: 10))
+        s.addLine(to: CGPoint(x: 8, y: 10))
+        s.addLine(to: CGPoint(x: 14, y: 5))
+        s.addLine(to: CGPoint(x: 14, y: 21))
+        s.addLine(to: CGPoint(x: 8, y: 16))
+        s.addLine(to: CGPoint(x: 3, y: 16))
+        s.close()
+        s.fill()
+        stroke(UIBezierPath(arcCenter: CGPoint(x: 14, y: 13), radius: 5, startAngle: -.pi / 3.2, endAngle: .pi / 3.2, clockwise: true), 1.8)
+        stroke(UIBezierPath(arcCenter: CGPoint(x: 14, y: 13), radius: 9, startAngle: -.pi / 3.2, endAngle: .pi / 3.2, clockwise: true), 1.8)
+    }
+
+    static let share: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 9, y: 6))
+        p.addLine(to: CGPoint(x: 20, y: 6))
+        p.addLine(to: CGPoint(x: 20, y: 17))
+        p.move(to: CGPoint(x: 20, y: 6))
+        p.addLine(to: CGPoint(x: 6, y: 20))
+        stroke(p, 2.2)
+    }
+
+    static let person: UIImage = make {
+        stroke(UIBezierPath(ovalIn: CGRect(x: 8.5, y: 3, width: 9, height: 9)), 2)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 4, y: 23))
+        p.addCurve(to: CGPoint(x: 22, y: 23), controlPoint1: CGPoint(x: 4, y: 13), controlPoint2: CGPoint(x: 22, y: 13))
+        stroke(p, 2)
+    }
+
+    /// Menu symbol for the short text codes used in `MenuEntry.icon`
+    static func menu(_ code: String) -> UIImage? {
+        switch code {
+        case "⚙": return settings
+        case "⏱": return speed
+        case "💬": return captions
+        case "ℹ︎", "ℹ": return info
+        case "⇄": return swap
+        case "🔊": return audio
+        case "↗︎", "↗": return share
+        case "👤": return person
+        default: return nil
+        }
+    }
+
+    /// Image button in white, centered (no text, so no underline and no wrong height).
+    static func set(_ button: UIButton, _ image: UIImage) {
+        button.setTitle(nil, for: .normal)
+        button.setImage(image, for: .normal)
+        button.tintColor = .white
+        button.imageView?.contentMode = .scaleAspectFit
+        button.contentVerticalAlignment = .center
+        button.contentHorizontalAlignment = .center
+    }
 }

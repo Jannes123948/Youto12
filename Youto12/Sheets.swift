@@ -58,9 +58,8 @@ final class BottomSheetController: UIViewController {
         card.addSubview(titleLabel)
 
         let close = UIButton(type: .system)
-        close.setTitle("✕", for: .normal)
-        close.titleLabel?.font = UIFont.systemFont(ofSize: 20)
-        close.setTitleColor(.white, for: .normal)
+        Icons.set(close, Icons.close)
+        close.imageEdgeInsets = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         close.translatesAutoresizingMaskIntoConstraints = false
         close.isHidden = titleText == nil
@@ -236,8 +235,13 @@ final class MenuViewController: UITableViewController {
             return cell
         }
         let e = page.entries[indexPath.row - (hasBack ? 1 : 0)]
-        let icon = e.icon.map { $0 + "   " } ?? ""
-        cell.textLabel?.text = icon + e.title
+        if let code = e.icon, let img = Icons.menu(code) {
+            cell.imageView?.image = img
+            cell.imageView?.tintColor = .white
+            cell.textLabel?.text = e.title
+        } else {
+            cell.textLabel?.text = (e.icon.map { $0 + "   " } ?? "") + e.title
+        }
         if e.destructive { cell.textLabel?.textColor = Theme.accent }
         cell.detailTextLabel?.text = e.detail.map { e.submenu != nil ? $0 + "  ›" : $0 } ?? (e.submenu != nil ? "›" : nil)
         cell.accessoryType = e.checked ? .checkmark : .none

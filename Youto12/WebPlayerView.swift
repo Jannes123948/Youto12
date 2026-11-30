@@ -20,7 +20,9 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
     var onDirectSource: ((URL, Double, Double) -> Void)?
     /// true: the mobile site m.youtube.com instead of the embedded player (fallback when embedding is refused)
     private(set) var mobile = false
-    private var startTime: Double = 0
+    private(set) var startTime: Double = 0
+    /// IFrame API loaded and player created: the next video only needs loadVideoById (much faster)
+    private var ready = false
 
     var isPlaying: Bool { return state == 1 || state == 3 }
 
@@ -69,6 +71,11 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
         state = -1
         log = []
         startTime = start
+        if ready && !mobile {
+            run("player.mute(); player.loadVideoById({videoId:'\(safe)', startSeconds:\(Int(max(0, start)))})")
+            return
+        }
+        ready = false
         mobile = false
         web.customUserAgent = nil
         let html = WebPlayerPage.html(id: safe, start: Int(max(0, start)), origin: WebPlayerView.origin)
@@ -80,6 +87,7 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
         guard let id = videoId,
               let url = URL(string: "https://m.youtube.com/watch?v=\(id)&t=\(Int(max(time, startTime)))s") else { return }
         mobile = true
+        ready = false
         state = -1
         addLog("Wechsel zu m.youtube.com")
         web.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 12_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1"
@@ -89,6 +97,12 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
     func play() { run(mobile ? "ytv() && ytv().play()" : "player && player.playVideo()") }
     func pause() { run(mobile ? "ytv() && ytv().pause()" : "player && player.pauseVideo()") }
     func toggle() { if isPlaying { pause() } else { play() } }
+    /// Stops the video but keeps the page with the loaded player for the next video.
+    func halt() {
+        run(mobile ? "ytv() && ytv().pause()" : "player && player.stopVideo()")
+        state = -1
+    }
+
     func unmute() { run(mobile ? "ytv() && (ytv().muted = false)" : "player && player.unMute()") }
     func seek(to t: Double) {
         run(mobile ? "ytv() && (ytv().currentTime = \(max(0, t)))" : "player && player.seekTo(\(max(0, t)), true)")
@@ -100,6 +114,7 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
     func stop() {
         run(mobile ? "ytv() && ytv().pause()" : "player && player.stopVideo()")
         mobile = false
+        ready = false
         web.loadHTMLString("<html><body style='background:#000'></body></html>", baseURL: nil)
         videoId = nil
         state = -1
@@ -123,6 +138,7 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
             }
         case "ready":
             addLog("Web-Player bereit")
+            ready = true
             if let d = m["d"] as? Double, d > 0 { duration = d }
         case "error":
             let code = (m["code"] as? Int) ?? -1
@@ -170,7 +186,7 @@ final class WebPlayerView: UIView, WKNavigationDelegate {
         var v = document.querySelector('video');
         if (!v) return;
         var s = v.currentSrc || v.src || '';
-        if (!s || s === sent || !/^https?:/.test(s) || v.currentTime < 0.3) return;
+        if (!s || s === sent || !/^https?:/.test(s) || v.readyState < 1) return;
         if (document.querySelector('.ad-showing, .ad-interrupting')) return;
         sent = s;
         send({e:'src', u:s, t:v.currentTime, d:v.duration || 0});

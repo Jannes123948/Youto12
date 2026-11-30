@@ -8,6 +8,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         Settings.registerDefaults()
+        AudioTracks.preference = Settings.audioLanguage
         LocalProxy.shared.start()
         Theme.apply()
         PlayerManager.activateAudio(active: false)
@@ -21,8 +22,27 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 }
 
 /// Tabs + Video-Player, der sich zum Mini-Player über der Tab-Leiste verkleinern lässt.
+/// iOS 12 bug: the tab bar buttons jump (e.g. when going back) because the safe area is briefly reported
+/// as tall as the bar itself. Keep the last sensible value.
+final class StableTabBar: UITabBar {
+    private var cachedInsets = UIEdgeInsets.zero
+
+    override var safeAreaInsets: UIEdgeInsets {
+        let insets = super.safeAreaInsets
+        if insets.bottom < bounds.height { cachedInsets = insets }
+        return cachedInsets
+    }
+}
+
 final class MainTabBarController: UITabBarController {
     static weak var shared: MainTabBarController?
+
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        setValue(StableTabBar(), forKey: "tabBar")
+    }
+
+    required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private(set) var player: PlayerViewController?
     private var playerMini = false
@@ -31,6 +51,7 @@ final class MainTabBarController: UITabBarController {
     override func viewDidLoad() {
         super.viewDidLoad()
         MainTabBarController.shared = self
+        tabBar.isTranslucent = false
         viewControllers = [
             nav(HomeViewController(), "Start", Icons.home),
             nav(ShortsViewController(), "Shorts", Icons.shorts),

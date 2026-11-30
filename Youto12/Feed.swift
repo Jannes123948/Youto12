@@ -171,9 +171,7 @@ final class FeedCell: UITableViewCell {
         metaLabel.textColor = Theme.secondary
         metaLabel.numberOfLines = 1
 
-        moreButton.setTitle("⋮", for: .normal)
-        moreButton.titleLabel?.font = UIFont.systemFont(ofSize: 20, weight: .bold)
-        moreButton.setTitleColor(.white, for: .normal)
+        Icons.set(moreButton, Icons.more)
         moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
 
         for v in [thumb, avatar, titleLabel, metaLabel, moreButton] as [UIView] {

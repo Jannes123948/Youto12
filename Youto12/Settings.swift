@@ -63,6 +63,25 @@ enum Settings {
         set { d.set(newValue.rawValue, forKey: "streamSource2") }
     }
 
+    /// Audio language for videos with several tracks: "auto" (German, else original), "original" or a code
+    static var audioLanguage: String {
+        get { return d.string(forKey: "audioLanguage") ?? "auto" }
+        set {
+            d.set(newValue, forKey: "audioLanguage")
+            AudioTracks.preference = newValue
+        }
+    }
+
+    static let audioLanguages: [(String, String)] = [
+        ("auto", "Automatisch (Deutsch, sonst Original)"), ("original", "Immer Original"),
+        ("de", "Deutsch"), ("en", "Englisch")
+    ]
+
+    static var audioLanguageTitle: String {
+        if let t = audioLanguages.first(where: { $0.0 == audioLanguage })?.1 { return t }
+        return Locale(identifier: "de_DE").localizedString(forLanguageCode: audioLanguage) ?? audioLanguage
+    }
+
     /// Own server (Invidious), e.g. "http://192.168.1.20:3000", for StreamSource.server
     static var serverURL: String? {
         get { return d.string(forKey: "serverURL") }

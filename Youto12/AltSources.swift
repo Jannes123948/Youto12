@@ -212,7 +212,6 @@ extension InnerTube {
         for f in (j["formatStreams"] as? [JSONDict]) ?? [] where int(f["itag"]) == 18 {
             if let s = f["url"] as? String { d.muxedURL = absolute(s, base) }
         }
-        var audioBest = 0
         for f in (j["adaptiveFormats"] as? [JSONDict]) ?? [] {
             guard let s = f["url"] as? String, let url = absolute(s, base), let itag = int(f["itag"]),
                   let type = f["type"] as? String,
@@ -227,13 +226,12 @@ extension InnerTube {
             }
             let fps = Double(int(f["fps"]) ?? 30)
             let codecs = HLSMaster.attribute(type, "codecs") ?? ""
-            if isAudio && bitrate > audioBest {
-                audioBest = bitrate
-                d.audioURL = url
-            }
             d.dash.append(DashFormat(url: url, itag: itag, codecs: codecs, isAudio: isAudio, width: w, height: h,
                                      bitrate: bitrate, label: HLSMaster.label(height: min(w, h), fps: fps),
                                      initEnd: ini.1, indexStart: idx.0, indexEnd: idx.1))
+        }
+        if let best = AudioTracks.pick(d.dash.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }).first {
+            d.audioURL = best.url
         }
         return d
     }
@@ -259,29 +257,29 @@ extension InnerTube {
     }
 
     /// Fresh URLs (itag → URL) for the proxy, for the clients of ②–④.
-    func altStreamURLs(_ id: String, client: String, done: @escaping ([Int: URL]) -> Void) -> Bool {
+    func altStreamURLs(_ id: String, client: String, done: @escaping ([String: URL]) -> Void) -> Bool {
         switch client {
         case "TVHTML5":
             tvResponse(id) { r in
-                var out: [Int: URL] = [:]
+                var out: [String: URL] = [:]
                 if case .success(let j) = r, let d = InnerTube.parsePlayer(j, id: id) {
-                    for f in d.dash { out[f.itag] = f.url }
+                    for f in d.dash { out[f.trackKey] = f.url }
                 }
                 done(out)
             }
         case "IOS_PO":
             poResponse(id) { r in
-                var out: [Int: URL] = [:]
+                var out: [String: URL] = [:]
                 if case .success(let (j, pot)) = r, let d = InnerTube.parsePlayer(j, id: id) {
-                    for f in d.dash { out[f.itag] = InnerTube.addPot(f.url, pot) }
+                    for f in d.dash { out[f.trackKey] = InnerTube.addPot(f.url, pot) }
                 }
                 done(out)
             }
         case "SERVER":
             serverResponse(id) { r in
-                var out: [Int: URL] = [:]
+                var out: [String: URL] = [:]
                 if case .success(let (j, base)) = r {
-                    for f in InnerTube.parseInvidious(j, id: id, base: base).dash { out[f.itag] = f.url }
+                    for f in InnerTube.parseInvidious(j, id: id, base: base).dash { out[f.trackKey] = f.url }
                 }
                 done(out)
             }

@@ -3,7 +3,7 @@ import UIKit
 final class SettingsViewController: UITableViewController {
     private enum Row {
         case login, pasteCookies, account, importSubs, logout
-        case quality, background, streamSource, server
+        case quality, background, streamSource, server, audioLanguage
         case region, saveHistory, clearSearches, clearHistory
         case version
     }
@@ -18,7 +18,7 @@ final class SettingsViewController: UITableViewController {
     }
 
     private let baseSections: [(title: String, rows: [Row], footer: String?)] = [
-        ("Wiedergabe", [.quality, .background, .streamSource, .server],
+        ("Wiedergabe", [.quality, .audioLanguage, .background, .streamSource, .server],
          "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst.\n\nWiedergabe-Weg (auch im Video unter ⚙ umschaltbar):\n① Web-Player: YouTubes eigener Player, kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe und Qualitätswahl.\n② TV-Client: entschlüsselt die Signaturen selbst, kein PO-Token nötig (Test).\n③ PO-Token: lässt YouTubes Bot-Prüfung laufen und hängt das Token an die Streams (Test).\n④ Eigener Server: Invidious auf deinem PC/Raspberry Pi, z. B. http://192.168.1.20:3000."),
         ("Inhalte", [.region, .saveHistory, .clearSearches, .clearHistory],
          "Ohne Anmeldung basiert „Für dich“ auf der Startseite auf deinem Verlauf."),
@@ -101,6 +101,10 @@ final class SettingsViewController: UITableViewController {
             cell.textLabel?.text = "Wiedergabe-Weg"
             cell.detailTextLabel?.text = Settings.streamSource.title
             cell.accessoryType = .disclosureIndicator
+        case .audioLanguage:
+            cell.textLabel?.text = "Tonspur"
+            cell.detailTextLabel?.text = Settings.audioLanguageTitle
+            cell.accessoryType = .disclosureIndicator
         case .server:
             cell.textLabel?.text = "Eigener Server (④)"
             cell.detailTextLabel?.text = Settings.serverURL ?? "–"
@@ -160,6 +164,14 @@ final class SettingsViewController: UITableViewController {
         case .logout: confirm("Abmelden?", button: "Abmelden") { Account.logout() }
         case .quality: chooseQuality(cell)
         case .streamSource: chooseStreamSource()
+        case .audioLanguage:
+            let entries = Settings.audioLanguages.map { l in
+                MenuEntry(l.1, checked: l.0 == Settings.audioLanguage) { [weak self] in
+                    Settings.audioLanguage = l.0
+                    self?.tableView.reloadData()
+                }
+            }
+            presentMenu(entries, title: "Tonspur bei mehrsprachigen Videos (auch KI-Synchronisation)")
         case .server: askServerURL { [weak self] _ in self?.tableView.reloadData() }
         case .region: chooseRegion(cell)
         case .clearSearches: confirm("Suchverlauf löschen?") { Store.shared.clearSearches() }

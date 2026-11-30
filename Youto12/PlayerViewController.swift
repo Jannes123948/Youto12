@@ -53,6 +53,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private var timeObserver: Any?
     /// Weg ①: YouTube's web player instead of our AVPlayer (Settings.streamSource == .web)
     private var webPlayer: WebPlayerView?
+    /// web player kept loaded (invisible, stopped) after the hand-over, for a fast next video
+    private var parkedWeb: WebPlayerView?
     private var lastWebSave = Date.distantPast
     private let stripHeight: CGFloat = 40
     private var pm: PlayerManager { return PlayerManager.shared }
@@ -75,14 +77,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
         // Bar above the video: ⌄ (shrink) and ⚙ (quality, speed, subtitles)
         topStrip.backgroundColor = .black
-        collapseButton.setTitle("⌄", for: .normal)
-        collapseButton.titleLabel?.font = UIFont.systemFont(ofSize: 30, weight: .regular)
-        collapseButton.setTitleColor(.white, for: .normal)
-        collapseButton.contentVerticalAlignment = .top
+        Icons.set(collapseButton, Icons.chevronDown)
         collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
-        gearButton.setTitle("⚙", for: .normal)
-        gearButton.titleLabel?.font = UIFont.systemFont(ofSize: 22)
-        gearButton.setTitleColor(.white, for: .normal)
+        Icons.set(gearButton, Icons.settings)
         gearButton.addTarget(self, action: #selector(gearTapped), for: .touchUpInside)
         topStrip.addSubview(collapseButton)
         topStrip.addSubview(gearButton)
@@ -153,12 +150,11 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         miniTitle.textColor = .white
         miniAuthor.font = UIFont.systemFont(ofSize: 12)
         miniAuthor.textColor = Theme.secondary
-        miniPlay.titleLabel?.font = UIFont.systemFont(ofSize: 22)
-        miniPlay.setTitleColor(.white, for: .normal)
+        Icons.set(miniPlay, Icons.play)
+        miniPlay.imageEdgeInsets = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
         miniPlay.addTarget(self, action: #selector(miniPlayTapped), for: .touchUpInside)
-        miniClose.setTitle("✕", for: .normal)
-        miniClose.titleLabel?.font = UIFont.systemFont(ofSize: 20)
-        miniClose.setTitleColor(.white, for: .normal)
+        Icons.set(miniClose, Icons.close)
+        miniClose.imageEdgeInsets = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
         miniClose.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         for v in [miniTitle, miniAuthor, miniPlay, miniClose] as [UIView] { miniBar.addSubview(v) }
         miniBar.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expandTapped)))
@@ -240,7 +236,15 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private func updateMini() {
         miniTitle.text = video.title
         miniAuthor.text = video.author
-        miniPlay.setTitle(isPlaying ? "❚❚" : "▶︎", for: .normal)
+        setMiniPlay(isPlaying)
+    }
+
+    private var miniShowsPause = false
+
+    private func setMiniPlay(_ playing: Bool) {
+        guard miniShowsPause != playing || miniPlay.image(for: .normal) == nil else { return }
+        miniShowsPause = playing
+        miniPlay.setImage(playing ? Icons.pause : Icons.play, for: .normal)
     }
 
     private var isPlaying: Bool {
@@ -302,8 +306,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             let dur = pm.player.currentItem?.duration.seconds ?? 0
             let f = dur.isFinite && dur > 0 ? CGFloat(t / dur) : 0
             miniProgress.frame = CGRect(x: 0, y: view.bounds.height - 2, width: view.bounds.width * min(1, f), height: 2)
-            let title = pm.player.rate > 0 ? "❚❚" : "▶︎"
-            if miniPlay.title(for: .normal) != title { miniPlay.setTitle(title, for: .normal) }
+            setMiniPlay(pm.player.rate > 0)
         }
     }
 
@@ -329,6 +332,11 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         errorText = nil
         isLoadingDetails = true
         audioCover.setURL(video.largeThumbnailURL)
+        if Settings.streamSource == .web {
+            pm.stop()
+            showWebPlayer(video.videoId, start: Store.shared.resumePosition(video.videoId, length: video.lengthSeconds))
+            updateQualityUI()
+        }
         table.reloadData()
         InnerTube.shared.videoDetails(video.videoId) { [weak self] result in
             guard let self = self, gen == self.generation else { return }
@@ -364,9 +372,14 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     private func startPlayback(_ d: VideoDetails) {
         if Settings.streamSource == .web {
+            Store.shared.addHistory(video)
+            // already started in loadDetails (or already handed over to the iOS player)
+            if webPlayer?.videoId == d.video.videoId || pm.currentVideoId == d.video.videoId {
+                updateQualityUI()
+                return
+            }
             pm.stop()
             let start = Store.shared.resumePosition(d.video.videoId, length: d.video.lengthSeconds ?? video.lengthSeconds)
-            Store.shared.addHistory(video)
             showWebPlayer(d.video.videoId, start: start)
             updateQualityUI()
             return
@@ -398,6 +411,11 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         let w: WebPlayerView
         if let existing = webPlayer {
             w = existing
+        } else if let parked = parkedWeb {
+            w = parked
+            parkedWeb = nil
+            webPlayer = w
+            videoBox.bringSubviewToFront(w)
         } else {
             w = WebPlayerView(frame: videoBox.bounds)
             w.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -413,7 +431,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         w.alpha = 0.01
         w.load(id, start: start)
         if pm.speed != 1 { w.setRate(pm.speed) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self, weak w] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak w] in
             guard let self = self, let w = w, self.webPlayer === w, w.videoId == id, w.alpha < 1 else { return }
             w.alpha = 1
             w.unmute()
@@ -424,25 +442,58 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     /// Weg ①: continue with the stream address from YouTube's web player in the normal iOS player
     /// (full screen, aspect ratio, background playback and picture in picture as usual).
     private func handOffToNative(_ url: URL, at t: Double, duration: Double) {
-        guard let w = webPlayer, var d = details, w.videoId == d.video.videoId else { return }
+        guard let w = webPlayer, w.videoId == video.videoId else { return }
+        var d = details ?? VideoDetails(video: video)
         // another length than the video: probably an ad, wait for the real video
         if let len = d.video.lengthSeconds ?? video.lengthSeconds, len > 0, duration > 0,
            abs(duration - Double(len)) > 5 { return }
         let log = w.log
-        w.pause()
-        removeWebPlayer()
+        let start = t < 1 ? w.startTime : t
+        parkWebPlayer()
         d.sourceName = "① Web-Player → iOS-Player"
-        details = d
-        let o = StreamOption(label: "Web-Stream", kind: .url(url), height: 0, audioOnly: false)
-        pm.play(d, options: [o], option: o, startAt: t)
-        for l in log.suffix(3) { pm.note(l) }
-        updateQualityUI()
+        d.master = nil
+        d.hlsURL = nil
+        d.muxedURL = nil
+        d.dash = []
+        let id = d.video.videoId
+        let go: (VideoDetails) -> Void = { [weak self] d in
+            guard let self = self, self.video.videoId == id else { return }
+            self.details = d
+            let opts = Streams.options(for: d)
+            guard let o = Streams.preferred(opts) else { return }
+            self.pm.play(d, options: opts, option: o, startAt: start)
+            for l in log.suffix(3) { self.pm.note(l) }
+            self.updateQualityUI()
+        }
+        let isHLS = url.path.contains("m3u8") || url.path.contains("/manifest/") || url.host?.hasPrefix("manifest") == true
+        guard isHLS else {
+            d.muxedURL = url                        // single MP4 (usually 360p)
+            return go(d)
+        }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            var h = d
+            h.hlsURL = url
+            if let data = data, let text = String(data: data, encoding: .utf8) { h.master = HLSMaster(text: text) }
+            DispatchQueue.main.async { go(h) }
+        }.resume()
     }
 
     private func removeWebPlayer() {
+        for w in [webPlayer, parkedWeb].compactMap({ $0 }) {
+            w.stop()
+            w.removeFromSuperview()
+        }
+        webPlayer = nil
+        parkedWeb = nil
+    }
+
+    private func parkWebPlayer() {
         guard let w = webPlayer else { return }
-        w.stop()
-        w.removeFromSuperview()
+        w.halt()
+        w.alpha = 0.01
+        w.isUserInteractionEnabled = false
+        videoBox.sendSubviewToBack(w)
+        parkedWeb = w
         webPlayer = nil
     }
 
@@ -455,8 +506,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             Store.shared.updatePosition(id, w.time)
         }
         UIApplication.shared.isIdleTimerDisabled = w.isPlaying
-        let title = w.isPlaying ? "❚❚" : "▶︎"
-        if miniPlay.title(for: .normal) != title { miniPlay.setTitle(title, for: .normal) }
+        setMiniPlay(w.isPlaying)
         if isMini {
             let f = w.duration > 0 ? CGFloat(w.time / w.duration) : 0
             miniProgress.frame = CGRect(x: 0, y: view.bounds.height - 2, width: view.bounds.width * min(1, f), height: 2)
@@ -491,7 +541,45 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func showSourceMenu() {
-        presentMenu(sourceEntries(), title: "Wiedergabe-Weg")
+        presenter.presentMenu(sourceEntries(), title: "Wiedergabe-Weg")
+    }
+
+    // MARK: ⚙ in full screen
+
+    /// AVKit's full-screen view while it is shown (menus must be presented from there)
+    private weak var fullscreenVC: UIViewController?
+    private lazy var fullscreenGear: UIButton = {
+        let b = UIButton(type: .system)
+        Icons.set(b, Icons.settings)
+        b.imageEdgeInsets = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        b.backgroundColor = UIColor(white: 0, alpha: 0.45)
+        b.layer.cornerRadius = 22
+        b.addTarget(self, action: #selector(gearTapped), for: .touchUpInside)
+        return b
+    }()
+
+    private var presenter: UIViewController { return fullscreenVC ?? self }
+
+    func playerViewController(_ playerViewController: AVPlayerViewController,
+                              willBeginFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+        coordinator.animate(alongsideTransition: nil) { [weak self] ctx in
+            guard let self = self, !ctx.isCancelled, let fs = ctx.viewController(forKey: .to) else { return }
+            self.fullscreenVC = fs
+            let b = self.fullscreenGear
+            let safe = fs.view.safeAreaInsets
+            b.frame = CGRect(x: fs.view.bounds.width - 44 - 12 - safe.right, y: safe.top + 64, width: 44, height: 44)
+            b.autoresizingMask = [.flexibleLeftMargin, .flexibleBottomMargin]
+            fs.view.addSubview(b)
+        }
+    }
+
+    func playerViewController(_ playerViewController: AVPlayerViewController,
+                              willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+        coordinator.animate(alongsideTransition: nil) { [weak self] ctx in
+            guard let self = self, !ctx.isCancelled else { return }
+            self.fullscreenGear.removeFromSuperview()
+            self.fullscreenVC = nil
+        }
     }
 
     private func switchSource(_ s: StreamSource) {
@@ -555,6 +643,20 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                 return ("Qualität (wird gemerkt)", list)
             })
         }
+        if webPlayer == nil, let item = pm.player.currentItem,
+           let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible), group.options.count > 1 {
+            let current = item.currentMediaSelection.selectedMediaOption(in: group)
+            entries.append(MenuEntry.sub("Tonspur", icon: "🔊", detail: current?.displayName ?? "–") {
+                let list = group.options.map { o in
+                    MenuEntry(o.displayName, checked: o == current) {
+                        item.select(o, in: group)
+                        Settings.audioLanguage = AudioTracks.preferenceCode(
+                            language: o.extendedLanguageTag ?? o.locale?.languageCode, displayName: o.displayName)
+                    }
+                }
+                return ("Tonspur (wird gemerkt)", list)
+            })
+        }
         let speed = pm.speed
         entries.append(MenuEntry.sub("Wiedergabegeschwindigkeit", icon: "⏱", detail: speed == 1 ? "Normal" : Fmt.speed(speed)) {
             let speeds: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
@@ -583,11 +685,12 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             return ("Untertitel", list)
         })
         entries.append(MenuEntry("Stream-Infos", icon: "ℹ︎") { [weak self] in self?.showStreamInfo() })
-        presentMenu(entries)
+        presenter.presentMenu(entries)
     }
 
     private func selectQuality(_ o: StreamOption) {
         Settings.lastQualityLabel = o.label
+        if o.label == pm.currentOption?.label && pm.player.currentItem?.status != .failed { return }
         pm.switchTo(o)
         updateQualityUI()
     }
@@ -612,14 +715,14 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             lines.append("Position: " + Fmt.duration(Int(w.time)) + " / " + Fmt.duration(Int(w.duration)))
             let log = w.log.suffix(6)
             lines.append(log.isEmpty ? "Keine Fehler." : "Letzte Meldungen:\n" + log.joined(separator: "\n"))
-            showAlert("Stream-Infos", lines.joined(separator: "\n"))
+            presenter.showAlert("Stream-Infos", lines.joined(separator: "\n"))
             return
         }
         lines.append("Qualität: " + qualityDetail())
         lines.append("Position: " + Fmt.duration(Int(pm.position)))
         let log = pm.errorLog.suffix(8)
         lines.append(log.isEmpty ? "Keine Fehler." : "Letzte Meldungen:\n" + log.joined(separator: "\n"))
-        showAlert("Stream-Infos", lines.joined(separator: "\n"))
+        presenter.showAlert("Stream-Infos", lines.joined(separator: "\n"))
     }
 
     // MARK: Actions
