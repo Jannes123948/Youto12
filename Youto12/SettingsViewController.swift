@@ -338,6 +338,7 @@ extension UIViewController {
                 return
             }
             Settings.serverURL = t
+            ServerCheck.refresh()
             done(true)
         })
         present(a, animated: true, completion: nil)

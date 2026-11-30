@@ -322,7 +322,8 @@ final class PlayerManager: NSObject {
         let label = currentOption?.label
         let id = d.video.videoId
         errorLog.append("Neu laden bei \(Fmt.duration(Int(t))) (Versuch \(recoveries))")
-        if Settings.streamSource == .web, let reload = onNeedsWebReload {
+        if Settings.streamSource == .auto { ServerCheck.refresh() }      // maybe left home
+        if Settings.effectiveSource == .web, let reload = onNeedsWebReload {
             recovering = false
             reload(t)
             return

@@ -1,5 +1,45 @@
 import Foundation
 
+/// Is the own server (Weg ④) reachable right now? (at home yes, on the way usually not)
+enum ServerCheck {
+    private(set) static var reachable = false
+    private static var checked = Date.distantPast
+    private static var waiting: [() -> Void] = []
+
+    /// result younger than 60 s
+    static var fresh: Bool { return Date().timeIntervalSince(checked) < 60 }
+
+    static func markUnreachable() {
+        reachable = false
+        checked = Date()
+    }
+
+    /// Asks the server (at most 2 s) and calls `done` on the main thread.
+    static func refresh(done: (() -> Void)? = nil) {
+        DispatchQueue.main.async {
+            guard let base = Settings.serverURL, let url = URL(string: base + "/api/v1/stats") else {
+                reachable = false
+                checked = Date()
+                done?()
+                return
+            }
+            if let d = done { waiting.append(d) }
+            guard waiting.count <= 1 || done == nil else { return }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
+            req.httpMethod = "GET"
+            URLSession.shared.dataTask(with: req) { _, response, _ in
+                DispatchQueue.main.async {
+                    reachable = response is HTTPURLResponse
+                    checked = Date()
+                    let list = waiting
+                    waiting = []
+                    for f in list { f() }
+                }
+            }.resume()
+        }
+    }
+}
+
 /// The alternative playback paths ①–④ (switchable under ⚙ → "Wiedergabe-Weg" and in the settings).
 extension InnerTube {
 

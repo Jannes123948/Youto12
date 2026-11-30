@@ -21,11 +21,12 @@ enum Quality: String, CaseIterable {
 }
 
 enum StreamSource: String, CaseIterable {
-    case auto, web, tv, potoken, server, vr, hls, dash, mp4
+    case auto, web, server, own, tv, potoken, vr, hls, dash, mp4
 
     var title: String {
         switch self {
-        case .auto: return "Automatisch (eigener Player)"
+        case .auto: return "Automatisch (zu Hause Pi in HD, sonst Web)"
+        case .own: return "Eigener Player (Android-VR → iOS)"
         case .web: return "① Web-Player von YouTube"
         case .tv: return "② TV-Client + Signatur (Test)"
         case .potoken: return "③ iOS + PO-Token (Test)"
@@ -56,6 +57,14 @@ enum Settings {
     static var lastQualityLabel: String? {
         get { return d.string(forKey: "qualityLabel") }
         set { d.set(newValue, forKey: "qualityLabel") }
+    }
+
+    /// What is really used: "Automatisch" = own server (HD) when it answers, otherwise the web player.
+    /// On iOS 12, YouTube gives browsers only one 360p file (no MSE), HD needs the separate tracks.
+    static var effectiveSource: StreamSource {
+        let s = streamSource
+        guard s == .auto else { return s }
+        return ServerCheck.reachable ? .server : .web
     }
 
     static var streamSource: StreamSource {

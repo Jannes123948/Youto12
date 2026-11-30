@@ -702,8 +702,8 @@ final class InnerTube {
     /// `forShorts`: the Shorts player has no web player, so ① falls back to the automatic path there.
     func player(_ id: String, forShorts: Bool = false, done: @escaping (Result<VideoDetails, Error>) -> Void) {
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
-        var source = Settings.streamSource
-        if forShorts && source == .web { source = .auto }
+        var source = Settings.effectiveSource
+        if forShorts && source == .web { source = .own }
         let finish: (Result<VideoDetails, Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
         switch source {
         case .web: return webPlayerInfo(id, body, done: finish)

@@ -17,7 +17,8 @@ final class PaddedLabel: UILabel {
 }
 
 /// Video page. Lives as a child of the `MainTabBarController` and can shrink to a mini player.
-final class PlayerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, AVPlayerViewControllerDelegate {
+final class PlayerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, AVPlayerViewControllerDelegate,
+                                  UIGestureRecognizerDelegate {
     weak var host: MainTabBarController?
 
     private(set) var video: Video
@@ -332,7 +333,20 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         errorText = nil
         isLoadingDetails = true
         audioCover.setURL(video.largeThumbnailURL)
-        if Settings.streamSource == .web {
+        // "Automatisch": first find out whether the Pi answers (at most 2 s, result kept for 60 s)
+        if Settings.streamSource == .auto && Settings.serverURL != nil && !ServerCheck.fresh {
+            table.reloadData()
+            ServerCheck.refresh { [weak self] in
+                guard let self = self, gen == self.generation else { return }
+                self.loadDetailsNow(gen)
+            }
+            return
+        }
+        loadDetailsNow(gen)
+    }
+
+    private func loadDetailsNow(_ gen: Int) {
+        if Settings.effectiveSource == .web {
             pm.stop()
             showWebPlayer(video.videoId, start: Store.shared.resumePosition(video.videoId, length: video.lengthSeconds))
             updateQualityUI()
@@ -354,6 +368,12 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                 self.startPlayback(d)
                 self.loadCommentPreview(gen)
             case .failure(let e):
+                // "Automatisch" with the Pi: not reachable any more → web player
+                if Settings.streamSource == .auto && Settings.effectiveSource == .server {
+                    ServerCheck.markUnreachable()
+                    self.loadDetails()
+                    return
+                }
                 self.errorText = e.localizedDescription
             }
             self.table.reloadData()
@@ -371,7 +391,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func startPlayback(_ d: VideoDetails) {
-        if Settings.streamSource == .web {
+        if Settings.effectiveSource == .web {
             Store.shared.addHistory(video)
             // already started in loadDetails (or already handed over to the iOS player)
             if webPlayer?.videoId == d.video.videoId || pm.currentVideoId == d.video.videoId {
@@ -569,15 +589,54 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             let safe = fs.view.safeAreaInsets
             b.frame = CGRect(x: fs.view.bounds.width - 44 - 12 - safe.right, y: safe.top + 64, width: 44, height: 44)
             b.autoresizingMask = [.flexibleLeftMargin, .flexibleBottomMargin]
+            b.alpha = 0
             fs.view.addSubview(b)
+            let tap = UITapGestureRecognizer(target: self, action: #selector(self.fullscreenTapped))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            fs.view.addGestureRecognizer(tap)
+            self.fullscreenTap = tap
         }
+    }
+
+    private var fullscreenTap: UITapGestureRecognizer?
+    private var gearHide: DispatchWorkItem?
+
+    /// AVKit shows/hides its controls on a tap; the gear follows (and hides after 3.5 s while playing, like them)
+    @objc private func fullscreenTapped() {
+        let show = fullscreenGear.alpha < 0.5
+        setFullscreenGear(visible: show)
+    }
+
+    private func setFullscreenGear(visible: Bool) {
+        gearHide?.cancel()
+        UIView.animate(withDuration: 0.2) { self.fullscreenGear.alpha = visible ? 1 : 0 }
+        guard visible else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            if self.pm.player.rate > 0 { self.setFullscreenGear(visible: false) } else { self.setFullscreenGear(visible: true) }
+        }
+        gearHide = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: w)
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        return touch.view !== fullscreenGear
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        return true
     }
 
     func playerViewController(_ playerViewController: AVPlayerViewController,
                               willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
         coordinator.animate(alongsideTransition: nil) { [weak self] ctx in
             guard let self = self, !ctx.isCancelled else { return }
+            self.gearHide?.cancel()
             self.fullscreenGear.removeFromSuperview()
+            if let t = self.fullscreenTap { t.view?.removeGestureRecognizer(t) }
+            self.fullscreenTap = nil
             self.fullscreenVC = nil
         }
     }
@@ -621,7 +680,10 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         return label
     }
 
-    @objc private func gearTapped() { showPlayerMenu() }
+    @objc private func gearTapped() {
+        if fullscreenVC != nil { gearHide?.cancel() }
+        showPlayerMenu()
+    }
 
     private func showPlayerMenu() {
         var entries: [MenuEntry] = []
@@ -710,7 +772,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         var lines: [String] = []
         let source = details?.sourceName ?? ""
         lines.append("Quelle: " + (source.isEmpty ? "–" : source))
-        lines.append("Weg: " + Settings.streamSource.title)
+        lines.append("Weg: " + Settings.streamSource.title
+            + (Settings.streamSource == .auto ? " → " + Settings.effectiveSource.title : ""))
         if let w = webPlayer {
             lines.append("Position: " + Fmt.duration(Int(w.time)) + " / " + Fmt.duration(Int(w.duration)))
             let log = w.log.suffix(6)

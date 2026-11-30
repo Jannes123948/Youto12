@@ -5,10 +5,15 @@ import AVFoundation
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        ServerCheck.refresh()           // at home or on the way? (Automatisch: Pi or web player)
+    }
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         Settings.registerDefaults()
         AudioTracks.preference = Settings.audioLanguage
+        ServerCheck.refresh()
         LocalProxy.shared.start()
         Theme.apply()
         PlayerManager.activateAudio(active: false)
