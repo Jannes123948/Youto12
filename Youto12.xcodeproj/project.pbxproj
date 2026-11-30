@@ -34,9 +34,10 @@
 		A1B000000000000000000025 /* VideoInfoCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000025 /* VideoInfoCell.swift */; };
 		A1B000000000000000000026 /* Proxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000026 /* Proxy.swift */; };
 		A1B000000000000000000027 /* WebPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000027 /* WebPlayerView.swift */; };
-		A1B000000000000000000028 /* Decipher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000028 /* Decipher.swift */; };
-		A1B000000000000000000029 /* BotGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000029 /* BotGuard.swift */; };
-		A1B000000000000000000030 /* AltSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000030 /* AltSources.swift */; };
+		A1B000000000000000000028 /* WebPlayerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000028 /* WebPlayerPage.swift */; };
+		A1B000000000000000000029 /* Decipher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000029 /* Decipher.swift */; };
+		A1B000000000000000000030 /* BotGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000030 /* BotGuard.swift */; };
+		A1B000000000000000000031 /* AltSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000031 /* AltSources.swift */; };
 		A1B000000000000000000050 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000050 /* LaunchScreen.storyboard */; };
 		A1B000000000000000000051 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000051 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
@@ -69,9 +70,10 @@
 		A1F000000000000000000025 /* VideoInfoCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoInfoCell.swift; sourceTree = "<group>"; };
 		A1F000000000000000000026 /* Proxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Proxy.swift; sourceTree = "<group>"; };
 		A1F000000000000000000027 /* WebPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPlayerView.swift; sourceTree = "<group>"; };
-		A1F000000000000000000028 /* Decipher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Decipher.swift; sourceTree = "<group>"; };
-		A1F000000000000000000029 /* BotGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotGuard.swift; sourceTree = "<group>"; };
-		A1F000000000000000000030 /* AltSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AltSources.swift; sourceTree = "<group>"; };
+		A1F000000000000000000028 /* WebPlayerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPlayerPage.swift; sourceTree = "<group>"; };
+		A1F000000000000000000029 /* Decipher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Decipher.swift; sourceTree = "<group>"; };
+		A1F000000000000000000030 /* BotGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotGuard.swift; sourceTree = "<group>"; };
+		A1F000000000000000000031 /* AltSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AltSources.swift; sourceTree = "<group>"; };
 		A1F000000000000000000050 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		A1F000000000000000000051 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A1F000000000000000000060 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -127,9 +129,10 @@
 				A1F000000000000000000025 /* VideoInfoCell.swift */,
 				A1F000000000000000000026 /* Proxy.swift */,
 				A1F000000000000000000027 /* WebPlayerView.swift */,
-				A1F000000000000000000028 /* Decipher.swift */,
-				A1F000000000000000000029 /* BotGuard.swift */,
-				A1F000000000000000000030 /* AltSources.swift */,
+				A1F000000000000000000028 /* WebPlayerPage.swift */,
+				A1F000000000000000000029 /* Decipher.swift */,
+				A1F000000000000000000030 /* BotGuard.swift */,
+				A1F000000000000000000031 /* AltSources.swift */,
 				A1F000000000000000000050 /* LaunchScreen.storyboard */,
 				A1F000000000000000000051 /* Assets.xcassets */,
 				A1F000000000000000000060 /* Info.plist */,
@@ -242,9 +245,10 @@
 				A1B000000000000000000025 /* VideoInfoCell.swift in Sources */,
 				A1B000000000000000000026 /* Proxy.swift in Sources */,
 				A1B000000000000000000027 /* WebPlayerView.swift in Sources */,
-				A1B000000000000000000028 /* Decipher.swift in Sources */,
-				A1B000000000000000000029 /* BotGuard.swift in Sources */,
-				A1B000000000000000000030 /* AltSources.swift in Sources */,
+				A1B000000000000000000028 /* WebPlayerPage.swift in Sources */,
+				A1B000000000000000000029 /* Decipher.swift in Sources */,
+				A1B000000000000000000030 /* BotGuard.swift in Sources */,
+				A1B000000000000000000031 /* AltSources.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

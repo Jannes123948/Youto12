@@ -1,0 +1,28 @@
+name: Web-Player-Test (Weg 1)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Youto12/WebPlayerPage.swift"
+      - "tools/webtest/**"
+      - ".github/workflows/webtest.yml"
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "Video-ID"
+        required: false
+        default: "aqz-KE-bpKQ"
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test kompilieren
+        run: swiftc -O tools/webtest/main.swift Youto12/WebPlayerPage.swift -o webtest
+
+      - name: Test ausführen
+        run: ./webtest "${{ github.event.inputs.video || 'aqz-KE-bpKQ' }}"

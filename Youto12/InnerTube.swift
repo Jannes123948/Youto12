@@ -396,7 +396,9 @@ final class InnerTube {
         req.httpBody = try? JSONSerialization.data(withJSONObject: b, options: [])
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         for (k, v) in client.headers { req.setValue(v, forHTTPHeaderField: k) }
-        if (client.context["clientName"] as? String) == "WEB" {
+        // signed in: also for the TV client (Weg ②), which YouTube otherwise often stops with its bot check
+        let name = client.context["clientName"] as? String
+        if name == "WEB" || name == "TVHTML5" {
             for (k, v) in Account.authHeaders() { req.setValue(v, forHTTPHeaderField: k) }
         }
         session.dataTask(with: req) { data, response, error in

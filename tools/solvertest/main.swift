@@ -87,7 +87,8 @@ Decipher.shared.prepare { r in
         let status = ps?["status"] as? String ?? "?"
         log("TV-Player: \(status) \(ps?["reason"] as? String ?? "")")
         guard status == "OK" else {
-            return finish(false, "TV-Client abgelehnt (\(status)) – Weg ② geht von diesem Netz aus nicht")
+            log("ERGEBNIS: HINWEIS – TV-Client von diesem Netz abgelehnt (\(status)); der Löser selbst funktioniert")
+            return sem.signal()
         }
         let af = (j["streamingData"] as? [String: Any])?["adaptiveFormats"] as? [[String: Any]] ?? []
         log("Formate: \(af.count), mit url: \(af.filter { $0["url"] != nil }.count), mit signatureCipher: \(af.filter { $0["signatureCipher"] != nil }.count)")

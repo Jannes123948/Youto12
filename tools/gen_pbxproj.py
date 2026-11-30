@@ -5,7 +5,7 @@ srcs = ["AppDelegate", "Settings", "Theme", "Icons", "Models", "InnerTube", "HLS
         "PlayerManager", "Cells", "VideoListViewController", "HomeViewController", "SearchViewController",
         "SubscriptionsViewController", "LibraryViewController", "ChannelViewController", "PlayerViewController",
         "SettingsViewController", "ShortsViewController", "Account", "Sheets", "Feed", "VideoInfoCell", "Proxy",
-        "WebPlayerView", "Decipher", "BotGuard", "AltSources"]
+        "WebPlayerView", "WebPlayerPage", "Decipher", "BotGuard", "AltSources"]
 
 
 def fid(n): return "A1F0000000000000000%05d" % n
