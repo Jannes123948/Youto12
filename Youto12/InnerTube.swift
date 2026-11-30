@@ -699,9 +699,11 @@ final class InnerTube {
     /// (YouTube-HLS, dann eigenes HLS aus DASH). Die iOS-Streams brauchen eigentlich ein PO-Token; ohne bricht
     /// YouTube je nach Gerät/IP nach ~1 Minute ab (Bild schwarz, Ton läuft kurz weiter = Fehler bei 1:02).
     /// Android-VR lehnt Shorts und manche Videos ab („kein Bot“) – dann bleibt nur der iOS-Client.
-    func player(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+    /// `forShorts`: the Shorts player has no web player, so ① falls back to the automatic path there.
+    func player(_ id: String, forShorts: Bool = false, done: @escaping (Result<VideoDetails, Error>) -> Void) {
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
-        let source = Settings.streamSource
+        var source = Settings.streamSource
+        if forShorts && source == .web { source = .auto }
         let finish: (Result<VideoDetails, Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
         switch source {
         case .web: return webPlayerInfo(id, body, done: finish)

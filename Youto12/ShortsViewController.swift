@@ -208,8 +208,11 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private var attemptLog: [String] = []
     private var loadToken = 0
     /// Prepared stream data of the next Shorts (player request + playlists), so swiping starts quickly
+    /// preloaded stream data, key "<videoId>#<step>"
     private var prepared: [String: (Date, VideoDetails)] = [:]
     private var preparing = Set<String>()
+    /// Source step that last worked; new Shorts start there and are preloaded with it
+    private var workingStep = 0
     private static let preloadCount = 4
 
     init() {
@@ -488,11 +491,11 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         }
         visibleCell(i)?.setLoading(true)
         attemptLog = []
-        load(i, gen: gen, step: 0)
+        load(i, gen: gen, step: workingStep)
         if mode == .feed && i >= items.count - 4 { loadFeed(reset: false) }
     }
 
-    /// Step 0: normal path (Android-VR → iOS); steps 1/2: Android client (own HLS, then MP4 360p).
+    /// Steps see `fetch`: 0 Android client (own HLS), 1 normal path, 2 Android MP4 360p.
     private func load(_ i: Int, gen: Int, step: Int) {
         guard i < items.count else { return }
         let v = items[i]
@@ -537,29 +540,40 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
                 self.tryNext(i, gen: gen, step: step, why: e.localizedDescription)
             }
         }
-        if step == 0, let entry = prepared.removeValue(forKey: v.videoId), Date().timeIntervalSince(entry.0) < 3 * 3600 {
+        if let entry = prepared.removeValue(forKey: v.videoId + "#\(step)"), Date().timeIntervalSince(entry.0) < 3 * 3600 {
             DispatchQueue.main.async { handler(.success(entry.1)) }
-        } else if step == 0 {
-            InnerTube.shared.player(v.videoId, done: handler)
         } else {
-            InnerTube.shared.playerAlternative(v.videoId, step: step, done: handler)
+            ShortsViewController.fetch(v.videoId, step: step, done: handler)
+        }
+    }
+
+    /// Order of the sources for Shorts. Step 0 = Android client with our own HLS through the local proxy:
+    /// Android-VR refuses all Shorts anyway, and only our own HLS lets us preload the first 10 s into the proxy.
+    /// Step 1 = the normal path (never the web player), step 2 = Android client MP4 360p.
+    private static func fetch(_ id: String, step: Int, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        switch step {
+        case 0: InnerTube.shared.playerAlternative(id, step: 1, done: done)
+        case 1: InnerTube.shared.player(id, forShorts: true, done: done)
+        default: InnerTube.shared.playerAlternative(id, step: 2, done: done)
         }
     }
 
     /// Loads the stream data of the next Shorts in advance (only Shorts, at most 4 ahead).
     private func preload(after i: Int) {
         let keep = Set(items[max(0, i - 1)..<min(items.count, i + 1 + ShortsViewController.preloadCount)].map { $0.videoId })
-        prepared = prepared.filter { keep.contains($0.key) }
+        prepared = prepared.filter { keep.contains(String($0.key.split(separator: "#").first ?? "")) }
         guard i + 1 < items.count else { return }
+        let step = workingStep
         for j in (i + 1)...min(i + ShortsViewController.preloadCount, items.count - 1) {
             let id = items[j].videoId
-            if prepared[id] != nil || preparing.contains(id) { continue }
-            preparing.insert(id)
-            InnerTube.shared.player(id) { [weak self] r in
+            let key = id + "#\(step)"
+            if prepared[key] != nil || preparing.contains(key) { continue }
+            preparing.insert(key)
+            ShortsViewController.fetch(id, step: step) { [weak self] r in
                 guard let self = self else { return }
-                self.preparing.remove(id)
+                self.preparing.remove(key)
                 if case .success(let d) = r, d.master != nil || d.muxedURL != nil {
-                    self.prepared[id] = (Date(), d)
+                    self.prepared[key] = (Date(), d)
                     // load the first 10 seconds into memory already
                     if let m = d.master {
                         m.preferStart(maxHeight: 720)
@@ -573,10 +587,14 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private func tryNext(_ i: Int, gen: Int, step: Int, why: String) {
         guard gen == generation else { return }
         attemptLog.append("• " + why)
+        // next Shorts start (and are preloaded) with the next source right away
+        if step == workingStep && step < 2 { workingStep = step + 1 }
         if step < 2 {
             load(i, gen: gen, step: step + 1)
             return
         }
+        // everything failed: start over with the first source next time
+        workingStep = 0
         let cell = visibleCell(i)
         cell?.setLoading(false)
         cell?.showMessage("Dieser Short lässt sich nicht abspielen.\n\n" + attemptLog.joined(separator: "\n"))
