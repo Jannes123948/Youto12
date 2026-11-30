@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (aktuell, Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (aktuell, Automatisch = Pi/Web), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -100,6 +100,12 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   den iOS-12-Fehler (springende Knöpfe), nicht durchscheinend.
 - **Web-Player schneller (0.0.9):** startet schon in `loadDetails`, Übergabe sobald `readyState >= 1`, bleibt danach
   geladen (`parkedWeb`, nächstes Video per `loadVideoById`); HLS-Adresse → `HLSMaster` → Qualitätsstufen.
+- **Automatisch (0.0.9.1):** `Settings.effectiveSource`: bei `.auto` → `.server`, wenn `ServerCheck` den Pi erreicht
+  (`/api/v1/stats`, 2 s, 60 s gemerkt; beim Start/Aktivwerden), sonst `.web`. Fehler über den Pi → als unerreichbar
+  markieren und neu laden (→ Web). Alter Weg = `.own` („Eigener Player“).
+  **Web-Weg unter iOS 12 nur 360p** (getestet 11/2026): YouTube gibt Browsern ohne MSE nur `formats` 360p, HD nur über
+  SABR; WEB-`hlsManifestUrl` (selten) bis 1080p, aber Segmente → 403 (PO-Token/n). HD also nur über ④.
+  Vollbild-⚙ erscheint per Tippen mit der AVKit-Steuerung, verschwindet nach 3,5 s beim Abspielen.
 - **Shorts-Quellen (0.0.8.1):** Schritt 0 = Android-Client mit eigenem HLS (nur so lassen sich die ersten 10 s in
   den Proxy vorladen), 1 = normaler Weg (`player(forShorts:)`, nie Web-Player), 2 = Android-MP4. `workingStep`
   merkt die zuletzt funktionierende Quelle; Vorladen (`prepared`, Schlüssel `id#step`) nutzt sie.
@@ -205,6 +211,7 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.0.9.1**: „Automatisch“ = zu Hause Pi in HD, sonst Web-Player; Vollbild-⚙ nur mit der Steuerung.
 - **0.0.9**: Tonspuren/KI-Synchronisation (Deutsch bevorzugt), gezeichnete Symbole, ⚙ im Vollbild, Tab-Leisten-Fix,
   schnellerer Web-Player mit Qualitätswahl.
 - **0.0.8.3**: `PlayerManager.activateAudio()` setzt die Audio-Session vor jeder Wiedergabe und beim Verlassen auf
