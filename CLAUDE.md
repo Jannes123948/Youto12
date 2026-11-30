@@ -8,7 +8,8 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Qualitätsstufen, Hintergrund-Fix), `v0.0.5` (neue Oberfläche mit Mini-Player), `v0.0.5.5` (Android-VR ohne PO-Token,
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
-  `v0.0.7.2` (aktuell, Client-Wechsel im Proxy gegen 1:02), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
+  `v0.0.8.1` (aktuell, Shorts-Vorladen repariert), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -68,8 +69,27 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   zum nächsten Client (`ANDROID_VR` → `ANDROID` → `IOS`, `switchClient`/`trySwitch`, nur bei gleichem `lmt`), bis 6
   Versuche. Alle Spuren des Videos ziehen mit um; Log „Wechsel zu Client …“ in Stream-Infos. Test-Hook
   `LocalProxy.testRefuse` + `REFUSE_AFTER=<Byte>` im Stream-Test simuliert die Sperre.
+- **Wiedergabe-Wege ①–④ (0.0.8)**, umschaltbar in Einstellungen und im Video unter ⚙ → „Wiedergabe-Weg“
+  (`StreamSource` .web/.tv/.potoken/.server, Code in `AltSources.swift`):
+  ① `WebPlayerView` + `WebPlayerPage`: IFrame-API im WKWebView, Seite mit Origin/Referer `https://com.youto12.app`
+  (App-Kennung, wie YouTube es verlangt); bei Fehler 101/150/152/153 automatisch m.youtube.com mit eingespieltem
+  Skript (nur `<video>` sichtbar). Kein Hintergrund, keine Qualitätswahl. `player()` holt dafür nur Metadaten.
+  ② `Decipher.swift`: TV-Seite (`/tv`, Cobalt-UA) → Version, visitorData, `tv-player-ias.js`, `signatureTimestamp`;
+  Löser yt-dlp/ejs (Public Domain, `tools/solver/`, in CI mit esbuild auf Safari 12 gesenkt → Data-Asset `solver`)
+  in JavaScriptCore; vorverarbeiteter Player in Caches. Test `solvertest.yml`: Löser OK (~2 s, danach sofort),
+  **TV-Client selbst wird abgelehnt** (Windows: „Seite muss neu geladen werden“, GitHub: LOGIN_REQUIRED Bot-Prüfung);
+  bei Anmeldung werden Cookies mitgeschickt. WEB/MWEB liefern 11/2026 nur SABR (keine URLs).
+  ③ `BotGuard.swift`: `jnn/v1/Create` → Interpreter im versteckten WKWebView → `GenerateIT` → Minter;
+  Token für visitorData (`visitor_id`) als `&pot=` an iOS-Streams + Player-Token für die Video-ID. Ungetestet.
+  ④ Invidious `/api/v1/videos/<id>?local=true` → eigenes HLS über den Proxy (Client „SERVER“).
+  Proxy-Auffrischung: `streamURLs` → `altStreamURLs` für TVHTML5/IOS_PO/SERVER.
+  Web-Test `webtest.yml` (macOS-WKWebView): von GitHub aus nicht aussagekräftig (Fehler 150 bzw. startet nicht).
+- **Shorts-Quellen (0.0.8.1):** Schritt 0 = Android-Client mit eigenem HLS (nur so lassen sich die ersten 10 s in
+  den Proxy vorladen), 1 = normaler Weg (`player(forShorts:)`, nie Web-Player), 2 = Android-MP4. `workingStep`
+  merkt die zuletzt funktionierende Quelle; Vorladen (`prepared`, Schlüssel `id#step`) nutzt sie.
 - **Offenes Hauptproblem: Abbruch bei 1:02 auf dem Gerät** (0.0.4–0.0.7, alle Videos; 0.0.5.5 zeitweise ab 0:15).
-  Ab 0.0.7.2 soll der Client-Wechsel das abfangen – auf dem Gerät noch ungetestet.
+  Ab 0.0.7.2 soll der Client-Wechsel das abfangen – laut Nutzer (30.11.2026) **weiterhin 1:02**.
+  Ab 0.0.8: Weg ① umgeht es (YouTubes Player), Rückmeldung zu ①–④ steht aus.
   In 0.0.6 mit Proxy: Bild bleibt stehen, Ton auch weg. Von Windows aus laden **alle** Segmente (VR und iOS, auch mit
   AppleCoreMedia-UA, auch sequenziell wie AVPlayer) → auf dem PC nicht reproduzierbar.
   Wahrscheinlichste Ursache: Auf dem Gerät lehnt YouTube Android-VR ab → Fallback iOS-Client → iOS-Streams ohne
@@ -134,6 +154,10 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
 | `Feed.swift` | `BrandView` (Logo), `installTopBar`, `showVideoMenu` (⋮), `ChipBar`, `FeedCell` (große Kachel), `ShortsShelfCell`/`ShortCardCell` |
 | `PlayerManager.swift` | `Streams` (Optionen, gemerkte Qualität, `makeItem`), gemeinsamer `AVPlayer`: Sperrbildschirm, Geschwindigkeit, keine Auto-Sperre, **automatische Wiederaufnahme**, Fehlerlog |
 | `InnerTube.swift` | JSON-Helfer `J`, `Parser`, `RSSParser`, Client (search, channel, feed, popular, forYou, home, next, player, comments, captions, like, accountName, subscribedChannels) |
+| `WebPlayerView.swift` / `WebPlayerPage.swift` | Weg ①: YouTube-IFrame-Player im WKWebView, Rückfall m.youtube.com |
+| `Decipher.swift` | Weg ②: TV-Seite, Player-Skript, Signatur-/n-Löser in JavaScriptCore |
+| `BotGuard.swift` | Weg ③: PO-Token aus YouTubes BotGuard im versteckten WKWebView |
+| `AltSources.swift` | `InnerTube`-Erweiterung für ①–④ (Web-Metadaten, TV, PO-Token, Invidious) |
 | `HLS.swift` | `HLSMaster`, `DashHLS` (sidx → HLS), `HLSLoader` |
 | `Proxy.swift` | `LocalProxy`: HTTP-Server auf 127.0.0.1 (Network.framework). Eigene DASH-HLS-Segmente laufen darüber (`/s/<key>/<start>-<end>`), die App lädt per URLSession; bei 403 frische URLs (`InnerTube.streamURLs`) und dasselbe Stück erneut |
 | `Account.swift` | Keychain, `Account` (Cookies, SAPISIDHASH), `LoginViewController` |
@@ -163,5 +187,8 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
 - **0.0.7**: Shorts: erste 10 s der nächsten 4 Shorts im Speicher (Proxy-Cache), Shorts starten mit ≤ 720p; Stall →
   erst nach 20 s neu laden (Nutzer meldete weiterhin Neuladen alle paar Sekunden). Stream-Test-Workflow neu.
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
+- **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
+  ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.0.8.1**: Shorts laden die ersten 10 s der nächsten 4 wirklich vor (vorher nur Vorschaubilder/Daten).
 - **0.0.7.2**: Proxy wechselt bei verweigerten Stücken automatisch den Client (Android-VR → Android → iOS, byte-gleiche
   Dateien) und lädt dasselbe Stück dort; Stream-Test simuliert die Sperre (`REFUSE_AFTER`). Ziel: Fix für 1:02.
