@@ -310,12 +310,11 @@ enum DashHLS {
                 return
             }
             var media: [String: String] = ["audio.m3u8": audioText]
-            let header = [
+            var header = [
                 "#EXTM3U",
                 "#EXT-X-VERSION:7",
                 "#EXT-X-INDEPENDENT-SEGMENTS",
             ]
-            var header = header
             for (i, t) in tracks.enumerated() {
                 guard i == 0 || playlists[t.trackKey] != nil else { continue }
                 let file = i == 0 ? "audio.m3u8" : "audio\(i).m3u8"
