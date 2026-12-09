@@ -346,7 +346,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func loadDetailsNow(_ gen: Int) {
-        if Settings.effectiveSource == .web {
+        if Settings.effectiveSource(for: video.videoId) == .web {
             pm.stop()
             showWebPlayer(video.videoId, start: Store.shared.resumePosition(video.videoId, length: video.lengthSeconds))
             updateQualityUI()
@@ -368,11 +368,20 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                 self.startPlayback(d)
                 self.loadCommentPreview(gen)
             case .failure(let e):
-                // "Automatisch" with the Pi: not reachable any more → web player
-                if Settings.streamSource == .auto && Settings.effectiveSource == .server {
-                    ServerCheck.markUnreachable()
-                    self.loadDetails()
-                    return
+                // "Automatisch": Pi not reachable any more → Android-VR; VR refuses the video → web player
+                if Settings.streamSource == .auto {
+                    switch Settings.effectiveSource(for: self.video.videoId) {
+                    case .server:
+                        ServerCheck.markUnreachable()
+                        self.loadDetails()
+                        return
+                    case .vr:
+                        Settings.autoWebVideos.insert(self.video.videoId)
+                        self.loadDetails()
+                        return
+                    default:
+                        break
+                    }
                 }
                 self.errorText = e.localizedDescription
             }
@@ -391,7 +400,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func startPlayback(_ d: VideoDetails) {
-        if Settings.effectiveSource == .web {
+        if Settings.effectiveSource(for: d.video.videoId) == .web {
             Store.shared.addHistory(video)
             // already started in loadDetails (or already handed over to the iOS player)
             if webPlayer?.videoId == d.video.videoId || pm.currentVideoId == d.video.videoId {
@@ -773,7 +782,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         let source = details?.sourceName ?? ""
         lines.append("Quelle: " + (source.isEmpty ? "–" : source))
         lines.append("Weg: " + Settings.streamSource.title
-            + (Settings.streamSource == .auto ? " → " + Settings.effectiveSource.title : ""))
+            + (Settings.streamSource == .auto ? " → " + Settings.effectiveSource(for: video.videoId).title : ""))
         if let w = webPlayer {
             lines.append("Position: " + Fmt.duration(Int(w.time)) + " / " + Fmt.duration(Int(w.duration)))
             let log = w.log.suffix(6)

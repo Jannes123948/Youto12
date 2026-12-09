@@ -25,7 +25,7 @@ enum StreamSource: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .auto: return "Automatisch (zu Hause Pi in HD, sonst Web)"
+        case .auto: return "Automatisch (Pi → Android-VR → Web)"
         case .own: return "Eigener Player (Android-VR → iOS)"
         case .web: return "① Web-Player von YouTube"
         case .tv: return "② TV-Client + Signatur (Test)"
@@ -43,7 +43,8 @@ enum StreamSource: String, CaseIterable {
         switch self {
         case .web: return "YouTubes eigener Player – kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe"
         case .tv: return "Entschlüsselt die Signaturen selbst, braucht kein PO-Token"
-        case .potoken: return "Erzeugt ein PO-Token mit YouTubes Bot-Prüfung"
+        case .auto: return "Zu Hause Pi in HD, sonst Android-VR in HD; lehnt YouTube das ab, Web-Player (360p)"
+        case .potoken: return "Erzeugt ein PO-Token mit YouTubes Bot-Prüfung (iOS nimmt es derzeit nicht an)"
         case .server: return Settings.serverURL ?? "Adresse in den Einstellungen eintragen"
         default: return nil
         }
@@ -59,12 +60,18 @@ enum Settings {
         set { d.set(newValue, forKey: "qualityLabel") }
     }
 
-    /// What is really used: "Automatisch" = own server (HD) when it answers, otherwise the web player.
-    /// On iOS 12, YouTube gives browsers only one 360p file (no MSE), HD needs the separate tracks.
-    static var effectiveSource: StreamSource {
+    /// "Automatisch" without the Pi: videos that Android-VR refused or kept breaking off → web player
+    static var autoWebVideos = Set<String>()
+
+    /// What is really used for a video: "Automatisch" = own server (HD) when it answers, otherwise Android-VR
+    /// (HD, needs no PO token; tested 12/2026: iOS/Android streams stop after the start with 403, web clients
+    /// only get SABR), and the web player for videos VR refuses. On iOS 12 the web player has only 360p.
+    static func effectiveSource(for id: String?) -> StreamSource {
         let s = streamSource
         guard s == .auto else { return s }
-        return ServerCheck.reachable ? .server : .web
+        if ServerCheck.reachable { return .server }
+        if let id = id, autoWebVideos.contains(id) { return .web }
+        return .vr
     }
 
     static var streamSource: StreamSource {
