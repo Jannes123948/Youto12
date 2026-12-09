@@ -1,0 +1,21 @@
+name: HLS-Sprachen-Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Youto12/HLS.swift"
+      - "tools/hlstest/**"
+      - ".github/workflows/hlstest.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test kompilieren
+        run: swiftc -O Youto12/HLS.swift Youto12/Proxy.swift tools/hlstest/main.swift -o hlstest
+      - name: Test ausführen
+        run: ./hlstest
