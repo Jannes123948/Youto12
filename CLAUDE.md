@@ -99,6 +99,9 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   Player-Anfrage mit Video-ID-Token, dann Stream-Token), Experiment `html5_generate_content_po_token` = Video-ID,
   abgemeldet = visitorData. `firstWorking` probiert Konto → Video → Besucher (Master + Stufe + erstes Stück), Fehler
   mit HTTP-Codes je Token. Nutzer meldete mit 0.1.5 HTTP 403 (vorher fehlte die datasyncId beim ersten Video).
+  **Nach 0.2.0** (Nutzer: weiter 403, angemeldet): laut yt-dlp-PO-Token-Guide brauchen web_safari-**HLS** kein GVS-Token
+  (in 0.1.0 hing es wirkungslos hinter `index.m3u8` → lief). Jetzt zuerst **ohne** Token, dann Konto/Video/Besucher;
+  geprüft wird die Startvariante (`ordered.first`) mit AppleCoreMedia-UA. Stream-Infos: „Stream-Token: ohne/Konto/…“.
   Laut Nutzerberichten (yt-dlp #18181, #17456) liefern web_safari/web_embedded so 720p/1080p; **ohne Konto** (eigener Test)
   nur SABR bzw. web_embedded „nicht verfügbar“. Nutzer bestätigt: ③ spielt (angemeldet).
   **Sprachen im ③-HLS:** je Sprache ein eigener Variantensatz (eigene AUDIO-Gruppe) → AVPlayer nahm die erste
