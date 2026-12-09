@@ -234,3 +234,42 @@ final class LoginViewController: UIViewController, WKNavigationDelegate {
         dismiss(animated: true) { [onFinish] in onFinish?(ok) }
     }
 }
+
+extension UIViewController {
+    /// Weg ③ only works with the Google account: ask before switching to it
+    func confirmGoogleAccount(then go: @escaping () -> Void) {
+        let a = UIAlertController(title: "Weg ③ braucht dein Google-Konto",
+                                  message: "Bist du in Youto12 bei deinem Google-Konto angemeldet?",
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Nein", style: .cancel) { [weak self] _ in
+            self?.offerGoogleLogin(notice: nil, then: go)
+        })
+        a.addAction(UIAlertAction(title: "Ja", style: .default) { [weak self] _ in
+            if Account.isLoggedIn {
+                go()
+            } else {
+                self?.offerGoogleLogin(notice: "Die App findet keine Anmeldung.", then: go)
+            }
+        })
+        present(a, animated: true, completion: nil)
+    }
+
+    private func offerGoogleLogin(notice: String?, then go: @escaping () -> Void) {
+        let text = [notice, "Ohne Anmeldung liefert YouTube bei Weg ③ keine Videos (nur 403 oder „kein HLS“)."]
+            .compactMap { $0 }.joined(separator: "
+
+")
+        let a = UIAlertController(title: "Jetzt anmelden?", message: text, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Abbrechen", style: .cancel, handler: nil))
+        a.addAction(UIAlertAction(title: "Mit Google anmelden", style: .default) { [weak self] _ in
+            let vc = LoginViewController()
+            vc.onFinish = { ok in if ok { go() } }
+            let nav = UINavigationController(rootViewController: vc)
+            nav.navigationBar.barStyle = .default
+            nav.navigationBar.tintColor = Theme.accent
+            nav.navigationBar.titleTextAttributes = [NSAttributedString.Key.foregroundColor: UIColor.black]
+            self?.present(nav, animated: true, completion: nil)
+        })
+        present(a, animated: true, completion: nil)
+    }
+}

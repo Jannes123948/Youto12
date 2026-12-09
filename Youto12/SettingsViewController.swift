@@ -198,6 +198,13 @@ final class SettingsViewController: UITableViewController {
     private func chooseStreamSource() {
         let entries = StreamSource.allCases.map { s in
             MenuEntry(s.title, checked: s == Settings.streamSource) { [weak self] in
+                if s == .potoken {
+                    self?.confirmGoogleAccount {
+                        Settings.streamSource = s
+                        self?.tableView.reloadData()
+                    }
+                    return
+                }
                 if s == .server && (Settings.serverURL ?? "").isEmpty {
                     self?.askServerURL { ok in
                         if ok { Settings.streamSource = s }

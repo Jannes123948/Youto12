@@ -650,7 +650,11 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         }
     }
 
-    private func switchSource(_ s: StreamSource) {
+    private func switchSource(_ s: StreamSource, confirmed: Bool = false) {
+        if s == .potoken && !confirmed {
+            presenter.confirmGoogleAccount { [weak self] in self?.switchSource(s, confirmed: true) }
+            return
+        }
         if s == .server && (Settings.serverURL ?? "").isEmpty {
             askServerURL { [weak self] ok in
                 if ok { self?.switchSource(s) }
