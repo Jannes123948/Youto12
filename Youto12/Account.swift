@@ -256,9 +256,7 @@ extension UIViewController {
 
     private func offerGoogleLogin(notice: String?, then go: @escaping () -> Void) {
         let text = [notice, "Ohne Anmeldung liefert YouTube bei Weg ③ keine Videos (nur 403 oder „kein HLS“)."]
-            .compactMap { $0 }.joined(separator: "
-
-")
+            .compactMap { $0 }.joined(separator: "\n\n")
         let a = UIAlertController(title: "Jetzt anmelden?", message: text, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: "Abbrechen", style: .cancel, handler: nil))
         a.addAction(UIAlertAction(title: "Mit Google anmelden", style: .default) { [weak self] _ in
