@@ -96,7 +96,12 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   Stream-Token als `/pot/<token>` im Manifest-Pfad, `/n/` im Pfad wird gelöst. Token-Bindung: Video-ID (YouTube-Experiment
   laut yt-dlp-Issues 12/2026), sonst datasyncId, sonst visitorData – `firstWorking` probiert Master + erstes Segment.
   Laut Nutzerberichten (yt-dlp #18181, #17456) liefern web_safari/web_embedded so 720p/1080p; **ohne Konto** (eigener Test)
-  nur SABR bzw. web_embedded „nicht verfügbar“. **Mit Konto ungetestet.**
+  nur SABR bzw. web_embedded „nicht verfügbar“. Nutzer bestätigt: ③ spielt (angemeldet).
+  **Sprachen im ③-HLS:** je Sprache ein eigener Variantensatz (eigene AUDIO-Gruppe) → AVPlayer nahm die erste
+  (Italienisch o. ä.). `HLSMaster.pickLanguage` liest Sprache/Art aus `YT-EXT-XTAGS`, `/xtags/…` im URI, LANGUAGE/NAME
+  der Gruppe; behält nur die bevorzugte Sprache (`AudioTracks.score`, „auto“ = wie YouTube: Deutsch, sonst Original),
+  Rest in `audioChoices` → ⚙ → „Tonspur“ baut den Master neu (`sourceText`). Eine Gruppe mit mehreren Renditions →
+  DEFAULT/AUTOSELECT umsetzen. „Auto (direkt)“ entfällt dann. Test: `hlstest.yml` (nachgebaute Master).
   ④ Invidious `/api/v1/videos/<id>?local=true` → eigenes HLS über den Proxy (Client „SERVER“).
   Proxy-Auffrischung: `streamURLs` → `altStreamURLs` für TVHTML5/IOS_PO/SERVER.
   Web-Test `webtest.yml` (macOS-WKWebView): von GitHub aus nicht aussagekräftig (Fehler 150 bzw. startet nicht).
