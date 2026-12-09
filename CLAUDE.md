@@ -113,7 +113,7 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   (→ VR); VR lehnt ab oder bricht 3× ab (`PlayerManager.recover`) → Video in `autoWebVideos` → Web-Player.
   Shorts nehmen bei Automatisch weiter `.own`. Alter Weg = `.own` („Eigener Player“).
   **Web-Weg unter iOS 12 nur 360p** (getestet 11/2026): YouTube gibt Browsern ohne MSE nur `formats` 360p, HD nur über
-  SABR; WEB-`hlsManifestUrl` (selten) bis 1080p, aber Segmente → 403 (PO-Token/n). HD also nur über ④.
+  SABR; WEB-`hlsManifestUrl` (selten) bis 1080p, aber Segmente → 403 (PO-Token/n). HD also nur über ④ oder Android-VR.
   Vollbild-⚙ erscheint per Tippen mit der AVKit-Steuerung, verschwindet nach 3,5 s beim Abspielen.
 - **Shorts-Quellen (0.0.8.1):** Schritt 0 = Android-Client mit eigenem HLS (nur so lassen sich die ersten 10 s in
   den Proxy vorladen), 1 = normaler Weg (`player(forShorts:)`, nie Web-Player), 2 = Android-MP4. `workingStep`
