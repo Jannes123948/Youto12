@@ -163,10 +163,9 @@ extension InnerTube {
         }
         visitorData { vd in
             guard let vd = vd else { return fail("keine Besucher-ID von YouTube.") }
-            var ids = [id, vd]
-            if let ds = InnerTube.datasync { ids.insert(ds, at: 1) }
-            BotGuard.shared.tokens(for: ids) { r in
-                guard case .success(let tokens) = r, let playerToken = tokens[id] else {
+            // 1. player token (bound to the video ID) for the player request
+            BotGuard.shared.tokens(for: [id]) { r in
+                guard case .success(let pt) = r, let playerToken = pt[id] else {
                     if case .failure(let e) = r { return fail(e.localizedDescription) }
                     return fail("kein Token erzeugt.")
                 }
@@ -193,17 +192,31 @@ extension InnerTube {
                             d.dash = []
                             d.audioURL = nil
                             d.muxedURL = nil
-                            let candidates = ids.compactMap { tokens[$0] }
-                            self.fixN(hls.absoluteString) { manifest in
-                                self.firstWorking(manifest, candidates) { r in
-                                    switch r {
-                                    case .failure(let e):
-                                        fail(e.localizedDescription)
-                                    case .success(let (url, master)):
-                                        d.hlsURL = url
-                                        d.master = master
-                                        d.sourceName = "③ Web-HLS + PO-Token (angemeldet)"
-                                        done(.success(d))
+                            // 2. stream tokens: signed in → bound to the account's data sync ID (as yt-dlp does);
+                            //    YouTube experiment → video ID; logged out → visitor data
+                            var ids: [String] = []
+                            if let ds = InnerTube.datasync { ids.append(ds) }
+                            ids += [id, vd]
+                            BotGuard.shared.tokens(for: ids) { r in
+                                guard case .success(let tokens) = r else {
+                                    if case .failure(let e) = r { return fail(e.localizedDescription) }
+                                    return
+                                }
+                                let names = ["Konto", "Video", "Besucher"].suffix(ids.count)
+                                let candidates = zip(ids, names).compactMap { pair -> (String, String)? in
+                                    tokens[pair.0].map { ($0, pair.1) }
+                                }
+                                self.fixN(hls.absoluteString) { manifest in
+                                    self.firstWorking(manifest, candidates, tried: []) { r in
+                                        switch r {
+                                        case .failure(let e):
+                                            fail(e.localizedDescription)
+                                        case .success(let (url, master, which)):
+                                            d.hlsURL = url
+                                            d.master = master
+                                            d.sourceName = "③ Web-HLS + PO-Token (angemeldet, Token: \(which))"
+                                            done(.success(d))
+                                        }
                                     }
                                 }
                             }
@@ -226,16 +239,32 @@ extension InnerTube {
         }
     }
 
+    /// The stream token goes into the manifest path before `/file/index.m3u8` or `/playlist/index.m3u8` (as yt-dlp).
+    static func manifestWithPot(_ manifest: String, _ pot: String) -> String {
+        guard var c = URLComponents(string: manifest) else { return manifest }
+        var path = c.percentEncodedPath
+        var suffix = ""
+        for s in ["/file/index.m3u8", "/playlist/index.m3u8"] where path.hasSuffix(s) {
+            suffix = s
+            path = String(path.dropLast(s.count))
+        }
+        while path.hasSuffix("/") { path.removeLast() }
+        c.percentEncodedPath = path + "/pot/" + pot + suffix
+        return c.string ?? manifest
+    }
+
     /// Tries the stream tokens in order: master + first segment of the smallest variant must load.
-    private func firstWorking(_ manifest: String, _ tokens: [String],
-                              done: @escaping (Result<(URL, HLSMaster), Error>) -> Void) {
-        guard let pot = tokens.first else {
-            return done(.failure(APIError.message("Stream-Token wird nicht angenommen (HTTP 403).")))
+    /// `tried` collects what happened, for the error message ("Konto: Stück 403 …").
+    private func firstWorking(_ manifest: String, _ tokens: [(String, String)], tried: [String],
+                              done: @escaping (Result<(URL, HLSMaster, String), Error>) -> Void) {
+        guard let first = tokens.first else {
+            return done(.failure(APIError.message("Stream-Token abgelehnt – " + tried.joined(separator: "; "))))
         }
-        let rest = Array(tokens.dropFirst())
-        guard let url = URL(string: manifest.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/pot/" + pot) else {
-            return done(.failure(APIError.message("ungültige HLS-Adresse.")))
+        let (pot, name) = first
+        let next: (String) -> Void = { why in
+            self.firstWorking(manifest, Array(tokens.dropFirst()), tried: tried + [name + ": " + why], done: done)
         }
+        guard let url = URL(string: InnerTube.manifestWithPot(manifest, pot)) else { return next("Adresse") }
         var req = URLRequest(url: url)
         req.setValue(InnerTube.safariUA, forHTTPHeaderField: "User-Agent")
         session.dataTask(with: req) { data, response, _ in
@@ -244,20 +273,18 @@ extension InnerTube {
                   let master = HLSMaster(text: text),
                   let small = master.variants.min(by: { $0.bandwidth < $1.bandwidth }),
                   let vu = URL(string: small.uri, relativeTo: url) else {
-                return self.firstWorking(manifest, rest, done: done)
+                return next("Liste HTTP \(code)")
             }
             self.session.dataTask(with: vu) { data, response, _ in
+                let c2 = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 let seg = text.components(separatedBy: .newlines).first { !$0.isEmpty && !$0.hasPrefix("#") }
-                guard (response as? HTTPURLResponse)?.statusCode == 200, let s = seg,
-                      let su = URL(string: s, relativeTo: vu) else {
-                    return self.firstWorking(manifest, rest, done: done)
+                guard c2 == 200, let s = seg, let su = URL(string: s, relativeTo: vu) else {
+                    return next("Stufe HTTP \(c2)")
                 }
-                var sr = URLRequest(url: su)
-                sr.setValue("bytes=0-2047", forHTTPHeaderField: "Range")
-                self.session.dataTask(with: sr) { _, response, _ in
-                    let c = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    if c == 200 || c == 206 { done(.success((url, master))) } else { self.firstWorking(manifest, rest, done: done) }
+                self.session.dataTask(with: su) { _, response, _ in
+                    let c3 = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if c3 == 200 || c3 == 206 { done(.success((url, master, name))) } else { next("Stück HTTP \(c3)") }
                 }.resume()
             }.resume()
         }.resume()
