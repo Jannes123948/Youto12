@@ -323,10 +323,11 @@ final class PlayerManager: NSObject {
         let id = d.video.videoId
         errorLog.append("Neu laden bei \(Fmt.duration(Int(t))) (Versuch \(recoveries))")
         if Settings.streamSource == .auto { ServerCheck.refresh() }      // maybe left home
-        // "Automatisch": Android-VR keeps breaking off for this video → web player from here on
-        if Settings.effectiveSource(for: id) == .vr && Settings.streamSource == .auto && recoveries >= 3 {
-            Settings.autoWebVideos.insert(id)
-            errorLog.append("Android-VR bricht ab → Web-Player")
+        // "Automatisch": the current way keeps breaking off for this video → next one (VR → ③ → web player)
+        let way = Settings.effectiveSource(for: id)
+        if Settings.streamSource == .auto && (way == .vr || way == .potoken) && recoveries % 3 == 0 {
+            Settings.autoFallBack(id)
+            errorLog.append(way.title + " bricht ab → " + Settings.effectiveSource(for: id).title)
         }
         if Settings.effectiveSource(for: id) == .web, let reload = onNeedsWebReload {
             recovering = false

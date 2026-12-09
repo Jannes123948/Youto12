@@ -25,11 +25,11 @@ enum StreamSource: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .auto: return "Automatisch (Pi → Android-VR → Web)"
+        case .auto: return "Automatisch (Pi → Android-VR → ③ → Web)"
         case .own: return "Eigener Player (Android-VR → iOS)"
         case .web: return "① Web-Player von YouTube"
         case .tv: return "② TV-Client + Signatur (Test)"
-        case .potoken: return "③ iOS + PO-Token (Test)"
+        case .potoken: return "③ Web-HLS + PO-Token (angemeldet)"
         case .server: return "④ Eigener Server (Invidious)"
         case .vr: return "Android-VR (ohne PO-Token)"
         case .hls: return "YouTube-HLS"
@@ -43,8 +43,8 @@ enum StreamSource: String, CaseIterable {
         switch self {
         case .web: return "YouTubes eigener Player – kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe"
         case .tv: return "Entschlüsselt die Signaturen selbst, braucht kein PO-Token"
-        case .auto: return "Zu Hause Pi in HD, sonst Android-VR in HD; lehnt YouTube das ab, Web-Player (360p)"
-        case .potoken: return "Erzeugt ein PO-Token mit YouTubes Bot-Prüfung (iOS nimmt es derzeit nicht an)"
+        case .auto: return "Zu Hause Pi, sonst Android-VR (HD), dann ③ (angemeldet, bis 1080p), zuletzt Web-Player (360p)"
+        case .potoken: return "Braucht die Anmeldung mit Google; YouTubes HLS bis 1080p mit PO-Token"
         case .server: return Settings.serverURL ?? "Adresse in den Einstellungen eintragen"
         default: return nil
         }
@@ -60,18 +60,36 @@ enum Settings {
         set { d.set(newValue, forKey: "qualityLabel") }
     }
 
-    /// "Automatisch" without the Pi: videos that Android-VR refused or kept breaking off → web player
-    static var autoWebVideos = Set<String>()
+    /// "Automatisch" without the Pi: how far a video has fallen back (0 = Android-VR, 1 = ③, 2 = web player)
+    private static var autoStage: [String: Int] = [:]
 
     /// What is really used for a video: "Automatisch" = own server (HD) when it answers, otherwise Android-VR
-    /// (HD, needs no PO token; tested 12/2026: iOS/Android streams stop after the start with 403, web clients
-    /// only get SABR), and the web player for videos VR refuses. On iOS 12 the web player has only 360p.
+    /// (HD, needs no PO token; tested 12/2026: iOS/Android streams stop after the start with 403), then ③
+    /// (signed in: YouTube's HLS with PO token, up to 1080p), last the web player (360p on iOS 12).
     static func effectiveSource(for id: String?) -> StreamSource {
         let s = streamSource
         guard s == .auto else { return s }
         if ServerCheck.reachable { return .server }
-        if let id = id, autoWebVideos.contains(id) { return .web }
-        return .vr
+        let stage = id.flatMap { autoStage[$0] } ?? 0
+        if stage <= 0 { return .vr }
+        if stage == 1 && Account.isLoggedIn { return .potoken }
+        return .web
+    }
+
+    /// Why "Automatisch" skipped ways (for "Stream-Infos")
+    private(set) static var autoLog: [String] = []
+
+    /// "Automatisch": the current way failed for this video → next one
+    static func autoFallBack(_ id: String, reason: String? = nil) {
+        if let r = reason {
+            autoLog.append(r)
+            if autoLog.count > 4 { autoLog.removeFirst() }
+        }
+        switch effectiveSource(for: id) {
+        case .vr: autoStage[id] = 1
+        case .potoken: autoStage[id] = 2
+        default: break
+        }
     }
 
     static var streamSource: StreamSource {

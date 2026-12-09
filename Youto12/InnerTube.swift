@@ -330,7 +330,8 @@ final class InnerTube {
         let headers: [String: String]
     }
 
-    private static let webVersion = "2.20251120.01.00"
+    private static let webVersion = "2.20261206.00.00"
+    static var currentWebVersion: String { return webVersion }
     private static let iosVersion = "20.10.4"
     private static let vrVersion = "1.62.27"
     private static let androidVersion = "20.10.38"
@@ -703,7 +704,9 @@ final class InnerTube {
     func player(_ id: String, forShorts: Bool = false, done: @escaping (Result<VideoDetails, Error>) -> Void) {
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
         var source = Settings.effectiveSource(for: id)
-        if forShorts && (source == .web || (Settings.streamSource == .auto && source == .vr)) { source = .own }
+        if forShorts && (source == .web || (Settings.streamSource == .auto && (source == .vr || source == .potoken))) {
+            source = .own
+        }
         let finish: (Result<VideoDetails, Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
         switch source {
         case .web: return webPlayerInfo(id, body, done: finish)

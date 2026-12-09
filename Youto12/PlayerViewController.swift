@@ -368,15 +368,15 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                 self.startPlayback(d)
                 self.loadCommentPreview(gen)
             case .failure(let e):
-                // "Automatisch": Pi not reachable any more → Android-VR; VR refuses the video → web player
+                // "Automatisch": Pi not reachable any more → Android-VR; refused → ③ (signed in) → web player
                 if Settings.streamSource == .auto {
                     switch Settings.effectiveSource(for: self.video.videoId) {
                     case .server:
                         ServerCheck.markUnreachable()
                         self.loadDetails()
                         return
-                    case .vr:
-                        Settings.autoWebVideos.insert(self.video.videoId)
+                    case .vr, .potoken:
+                        Settings.autoFallBack(self.video.videoId, reason: e.localizedDescription)
                         self.loadDetails()
                         return
                     default:
@@ -783,6 +783,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         lines.append("Quelle: " + (source.isEmpty ? "–" : source))
         lines.append("Weg: " + Settings.streamSource.title
             + (Settings.streamSource == .auto ? " → " + Settings.effectiveSource(for: video.videoId).title : ""))
+        if Settings.streamSource == .auto && !Settings.autoLog.isEmpty {
+            lines.append("Übersprungen: " + Settings.autoLog.suffix(2).joined(separator: " | "))
+        }
         if let w = webPlayer {
             lines.append("Position: " + Fmt.duration(Int(w.time)) + " / " + Fmt.duration(Int(w.duration)))
             let log = w.log.suffix(6)

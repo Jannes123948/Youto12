@@ -120,9 +120,28 @@ extension InnerTube {
         }
     }
 
-    // MARK: ③ iOS client + PO token from BotGuard
+    // MARK: ③ WEB client with Safari UA (signed in) + PO token → YouTube's HLS up to 1080p
+    //
+    // As yt-dlp's "web_safari" (12/2026): signed-in requests with a PO token get `hlsManifestUrl` with H.264 + AAC
+    // variants (itag 95 = 720p, 96 = 1080p), which AVPlayer on iOS 12 plays natively. The stream token goes into the
+    // manifest path as `/pot/<token>`; YouTube binds it to the video ID (experiment), otherwise to the data sync ID
+    // or visitor ID – so all candidates are minted and the first one whose segment loads is used.
+    // Tested from home without account: no HLS (only SABR) – the account is what makes the difference.
 
-    /// Visitor ID that the PO token gets bound to (one per app start).
+    private static let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
+
+    private func webSafari(_ visitor: String) -> Client {
+        return Client(context: ["clientName": "WEB", "clientVersion": InnerTube.currentWebVersion,
+                                "hl": "de", "gl": Settings.region, "visitorData": visitor],
+                      headers: ["User-Agent": InnerTube.safariUA,
+                                "X-Youtube-Client-Name": "1",
+                                "X-Youtube-Client-Version": InnerTube.currentWebVersion,
+                                "X-Goog-Visitor-Id": visitor,
+                                "Origin": "https://www.youtube.com",
+                                "Referer": "https://www.youtube.com/"])
+    }
+
+    /// Visitor ID (one per app start).
     private func visitorData(done: @escaping (String?) -> Void) {
         if let v = InnerTube.visitor { return done(v) }
         post("visitor_id", web, [:]) { r in
@@ -134,32 +153,60 @@ extension InnerTube {
     }
 
     private static var visitor: String?
+    /// Data sync ID of the signed-in account (from the last WEB response)
+    private static var datasync: String?
 
-    private func poResponse(_ id: String, done: @escaping (Result<(JSONDict, String), Error>) -> Void) {
+    func poTokenPlayer(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        let fail: (String) -> Void = { done(.failure(APIError.message("③ PO-Token: " + $0))) }
+        guard Account.isLoggedIn else {
+            return fail("braucht die Anmeldung mit Google (Einstellungen → Konto).")
+        }
         visitorData { vd in
-            guard let vd = vd else { return done(.failure(APIError.message("keine Besucher-ID von YouTube."))) }
-            BotGuard.shared.tokens(for: [vd, id]) { r in
-                switch r {
-                case .failure(let e):
-                    done(.failure(e))
-                case .success(let tokens):
-                    guard let gvs = tokens[vd] else { return done(.failure(APIError.message("kein Token erzeugt."))) }
-                    let base = self.ios
-                    var ctx = base.context
-                    ctx["visitorData"] = vd
-                    var headers = base.headers
-                    headers["X-Goog-Visitor-Id"] = vd
-                    var body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
-                    if let p = tokens[id] { body["serviceIntegrityDimensions"] = ["poToken": p] }
-                    self.post("player", Client(context: ctx, headers: headers), body) { r in
+            guard let vd = vd else { return fail("keine Besucher-ID von YouTube.") }
+            var ids = [id, vd]
+            if let ds = InnerTube.datasync { ids.insert(ds, at: 1) }
+            BotGuard.shared.tokens(for: ids) { r in
+                guard case .success(let tokens) = r, let playerToken = tokens[id] else {
+                    if case .failure(let e) = r { return fail(e.localizedDescription) }
+                    return fail("kein Token erzeugt.")
+                }
+                Decipher.shared.prepare { cfg in
+                    var body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true,
+                                          "serviceIntegrityDimensions": ["poToken": playerToken]]
+                    if case .success(let c) = cfg {
+                        body["playbackContext"] = ["contentPlaybackContext": ["signatureTimestamp": c.sts,
+                                                                              "html5Preference": "HTML5_PREF_WANTS"]]
+                    }
+                    self.post("player", self.webSafari(vd), body) { r in
                         switch r {
                         case .failure(let e):
-                            done(.failure(e))
+                            fail(e.localizedDescription)
                         case .success(let j):
-                            if let why = InnerTube.unplayableReason(j) {
-                                return done(.failure(APIError.message("YouTube lehnt ab: " + why)))
+                            if let ds = J.path(j, "responseContext", "mainAppWebResponseContext", "datasyncId") as? String,
+                               !ds.isEmpty {
+                                InnerTube.datasync = ds
                             }
-                            done(.success((j, gvs)))
+                            if let why = InnerTube.unplayableReason(j) { return fail("YouTube lehnt ab: " + why) }
+                            guard var d = InnerTube.parsePlayer(j, id: id), let hls = d.hlsURL else {
+                                return fail("kein HLS (nur SABR) – angemeldet?")
+                            }
+                            d.dash = []
+                            d.audioURL = nil
+                            d.muxedURL = nil
+                            let candidates = ids.compactMap { tokens[$0] }
+                            self.fixN(hls.absoluteString) { manifest in
+                                self.firstWorking(manifest, candidates) { r in
+                                    switch r {
+                                    case .failure(let e):
+                                        fail(e.localizedDescription)
+                                    case .success(let (url, master)):
+                                        d.hlsURL = url
+                                        d.master = master
+                                        d.sourceName = "③ Web-HLS + PO-Token (angemeldet)"
+                                        done(.success(d))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -167,26 +214,53 @@ extension InnerTube {
         }
     }
 
-    func poTokenPlayer(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
-        poResponse(id) { r in
-            switch r {
-            case .failure(let e):
-                done(.failure(APIError.message("③ PO-Token: " + e.localizedDescription)))
-            case .success(let (j, pot)):
-                guard var d = InnerTube.parsePlayer(j, id: id), !d.dash.isEmpty || d.muxedURL != nil else {
-                    return done(.failure(APIError.message("③ PO-Token: keine Streams.")))
-                }
-                d.hlsURL = nil
-                d.dash = d.dash.map { $0.with(url: InnerTube.addPot($0.url, pot)) }
-                d.muxedURL = d.muxedURL.map { InnerTube.addPot($0, pot) }
-                d.audioURL = d.audioURL.map { InnerTube.addPot($0, pot) }
-                self.finishDash(d, client: "IOS_PO", name: "③ iOS-Client + PO-Token", done: done)
+    /// `/n/<value>/` in the manifest path must be the solved value (like on the stream URLs).
+    private func fixN(_ url: String, done: @escaping (String) -> Void) {
+        guard let n = Decipher.first(#"/n/([^/]+)/"#, url) else { return done(url) }
+        Decipher.shared.solve(n: [n], sig: []) { r in
+            if case .success(let s) = r, let real = s.n[n] {
+                done(url.replacingOccurrences(of: "/n/\(n)/", with: "/n/\(real)/"))
+            } else {
+                done(url)
             }
         }
     }
 
-    private static func addPot(_ u: URL, _ pot: String) -> URL {
-        return URL(string: Decipher.setQuery(u.absoluteString, "pot", pot)) ?? u
+    /// Tries the stream tokens in order: master + first segment of the smallest variant must load.
+    private func firstWorking(_ manifest: String, _ tokens: [String],
+                              done: @escaping (Result<(URL, HLSMaster), Error>) -> Void) {
+        guard let pot = tokens.first else {
+            return done(.failure(APIError.message("Stream-Token wird nicht angenommen (HTTP 403).")))
+        }
+        let rest = Array(tokens.dropFirst())
+        guard let url = URL(string: manifest.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/pot/" + pot) else {
+            return done(.failure(APIError.message("ungültige HLS-Adresse.")))
+        }
+        var req = URLRequest(url: url)
+        req.setValue(InnerTube.safariUA, forHTTPHeaderField: "User-Agent")
+        session.dataTask(with: req) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200, let text = data.flatMap({ String(data: $0, encoding: .utf8) }),
+                  let master = HLSMaster(text: text),
+                  let small = master.variants.min(by: { $0.bandwidth < $1.bandwidth }),
+                  let vu = URL(string: small.uri, relativeTo: url) else {
+                return self.firstWorking(manifest, rest, done: done)
+            }
+            self.session.dataTask(with: vu) { data, response, _ in
+                let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let seg = text.components(separatedBy: .newlines).first { !$0.isEmpty && !$0.hasPrefix("#") }
+                guard (response as? HTTPURLResponse)?.statusCode == 200, let s = seg,
+                      let su = URL(string: s, relativeTo: vu) else {
+                    return self.firstWorking(manifest, rest, done: done)
+                }
+                var sr = URLRequest(url: su)
+                sr.setValue("bytes=0-2047", forHTTPHeaderField: "Range")
+                self.session.dataTask(with: sr) { _, response, _ in
+                    let c = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if c == 200 || c == 206 { done(.success((url, master))) } else { self.firstWorking(manifest, rest, done: done) }
+                }.resume()
+            }.resume()
+        }.resume()
     }
 
     // MARK: ④ Own server (Invidious API, streams proxied by the server with local=true)
@@ -296,7 +370,7 @@ extension InnerTube {
         }
     }
 
-    /// Fresh URLs (itag → URL) for the proxy, for the clients of ②–④.
+    /// Fresh URLs (itag → URL) for the proxy, for the clients of ② and ④.
     func altStreamURLs(_ id: String, client: String, done: @escaping ([String: URL]) -> Void) -> Bool {
         switch client {
         case "TVHTML5":
@@ -304,14 +378,6 @@ extension InnerTube {
                 var out: [String: URL] = [:]
                 if case .success(let j) = r, let d = InnerTube.parsePlayer(j, id: id) {
                     for f in d.dash { out[f.trackKey] = f.url }
-                }
-                done(out)
-            }
-        case "IOS_PO":
-            poResponse(id) { r in
-                var out: [String: URL] = [:]
-                if case .success(let (j, pot)) = r, let d = InnerTube.parsePlayer(j, id: id) {
-                    for f in d.dash { out[f.trackKey] = InnerTube.addPot(f.url, pot) }
                 }
                 done(out)
             }
