@@ -166,7 +166,8 @@ func run() {
     let (hc, hd) = fetch(URL(string: "https://www.youtube.com/?hl=de")!, ua: safariUA)
     let home = String(data: hd, encoding: .utf8) ?? ""
     let webVersion = first(#"INNERTUBE_CLIENT_VERSION":"([^"]+)""#, home) ?? "2.20251120.01.00"
-    guard let visitor = first(#"VISITOR_DATA":"([^"]+)""#, home) else {
+    let given = CommandLine.arguments.count > 2 && !CommandLine.arguments[2].isEmpty ? CommandLine.arguments[2] : nil
+    guard let visitor = given ?? first(#"VISITOR_DATA":"([^"]+)""#, home) else {
         result(false, "Startseite (HTTP \(hc)): keine Besucher-ID")
         return
     }
@@ -188,6 +189,9 @@ func run() {
         result(gvs != nil && playerPot != nil, String(format: "BotGuard-Token in %.1f s (Längen %d / %d)",
                Date().timeIntervalSince(t0), gvs?.count ?? 0, playerPot?.count ?? 0))
         log("BotGuard-Log: " + BotGuard.shared.log.joined(separator: " | "))
+        print("TOKEN-VISITOR: " + visitor)
+        print("TOKEN-GVS: " + (gvs ?? ""))
+        print("TOKEN-PLAYER: " + (playerPot ?? ""))
         // second call must come from the cache / the running VM quickly
         let t1 = Date()
         let r2: Result<[String: String], Error> = wait { done in BotGuard.shared.tokens(for: [visitor, "dQw4w9WgXcQ"], done: done) }
