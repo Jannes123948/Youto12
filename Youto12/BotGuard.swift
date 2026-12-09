@@ -160,58 +160,80 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
         }.resume()
     }
 
+    private var pageReady = false
+    private var readyWaiting: [(WKWebView) -> Void] = []
+
+    /// The hidden page, once its script runs (the first web view process can take seconds to start)
     private func makeWebView(done: @escaping (WKWebView) -> Void) {
-        if let w = web { return done(w) }
+        if let w = web {
+            if pageReady { return done(w) }
+            readyWaiting.append(done)
+            return
+        }
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(WeakBGHandler(self), name: "bg")
         let w = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2), configuration: cfg)
         w.customUserAgent = BotGuard.ua
         BotGuard.attach(w)
         web = w
+        pageReady = false
+        readyWaiting = [done]
         w.loadHTMLString(BotGuard.page, baseURL: URL(string: "https://www.youtube.com/"))
-        // give the page a moment to set up its functions
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { done(w) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            guard self.web === w, !self.pageReady else { return }
+            self.note("Seite lädt nicht")
+            self.web = nil
+            w.removeFromSuperview()
+            self.readyWaiting = []
+            self.pendingSnapshot?(.failure(Decipher.err("BotGuard: Seite lädt nicht.")))
+        }
     }
 
     private func runVM(_ script: String, _ ch: Challenge, done: @escaping (Result<Void, Error>) -> Void) {
-        makeWebView { w in
-            let args = [script, ch.program, ch.globalName]
-            guard let json = try? JSONSerialization.data(withJSONObject: args, options: []),
-                  let text = String(data: json, encoding: .utf8) else { return done(.failure(Decipher.err("BotGuard: Daten."))) }
-            var finished = false
-            self.pendingSnapshot = { r in
-                guard !finished else { return }
-                finished = true
-                switch r {
-                case .failure(let e):
-                    done(.failure(e))
-                case .success(let response):
-                    self.post("GenerateIT", [BotGuard.requestKey, response]) { r in
-                        switch r {
-                        case .failure(let e):
-                            done(.failure(e))
-                        case .success(let raw):
-                            guard let a = raw as? [Any], let token = a.first as? String else {
-                                return done(.failure(Decipher.err("BotGuard: kein Integritäts-Token.")))
-                            }
-                            let ttl = (a.count > 1 ? (a[1] as? Double) : nil) ?? 3600
-                            self.integrityToken = token
-                            self.integrityExpires = Date().addingTimeInterval(max(300, ttl - 120))
-                            self.note("Integritäts-Token erhalten (\(Int(ttl / 60)) min)")
-                            done(.success(()))
+        let args = [script, ch.program, ch.globalName]
+        guard let json = try? JSONSerialization.data(withJSONObject: args, options: []),
+              let text = String(data: json, encoding: .utf8) else { return done(.failure(Decipher.err("BotGuard: Daten."))) }
+        var finished = false
+        let snapshot: (Result<String, Error>) -> Void = { r in
+            guard !finished else { return }
+            finished = true
+            self.pendingSnapshot = nil
+            switch r {
+            case .failure(let e):
+                done(.failure(e))
+            case .success(let response):
+                self.post("GenerateIT", [BotGuard.requestKey, response]) { r in
+                    switch r {
+                    case .failure(let e):
+                        done(.failure(e))
+                    case .success(let raw):
+                        guard let a = raw as? [Any], let token = a.first as? String else {
+                            return done(.failure(Decipher.err("BotGuard: kein Integritäts-Token.")))
                         }
+                        let ttl = (a.count > 1 ? (a[1] as? Double) : nil) ?? 3600
+                        self.integrityToken = token
+                        self.integrityExpires = Date().addingTimeInterval(max(300, ttl - 120))
+                        self.note("Integritäts-Token erhalten (\(Int(ttl / 60)) min)")
+                        done(.success(()))
                     }
                 }
             }
+        }
+        pendingSnapshot = snapshot
+        // page start (up to 15 s for the first web view) + VM
+        DispatchQueue.main.asyncAfter(deadline: .now() + 35) {
+            snapshot(.failure(Decipher.err("BotGuard: Zeitüberschreitung.")))
+        }
+        makeWebView { w in
+            guard !finished else { return }
             w.evaluateJavaScript("bgStart.apply(null, \(text)); 1") { _, e in
                 if let e = e as NSError? {
                     let u = e.userInfo
-                    self.note("JS-Fehler Start: \(u["WKJavaScriptExceptionMessage"] ?? e.localizedDescription) "
-                        + "Zeile \(u["WKJavaScriptExceptionLineNumber"] ?? "?"):\(u["WKJavaScriptExceptionColumnNumber"] ?? "?")")
+                    let msg = "\(u["WKJavaScriptExceptionMessage"] ?? e.localizedDescription) "
+                        + "Zeile \(u["WKJavaScriptExceptionLineNumber"] ?? "?")"
+                    self.note("JS-Fehler Start: " + msg)
+                    snapshot(.failure(Decipher.err("BotGuard: " + msg)))
                 }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
-                if !finished { self.pendingSnapshot?(.failure(Decipher.err("BotGuard: Zeitüberschreitung."))) }
             }
         }
     }
@@ -247,6 +269,13 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
         case "mint":
             let map = (m["r"] as? [String: String]) ?? [:]
             pendingMint?(map.isEmpty ? .failure(Decipher.err("BotGuard: kein Token.")) : .success(map))
+        case "ready":
+            pageReady = true
+            if let w = web {
+                let list = readyWaiting
+                readyWaiting = []
+                for f in list { f(w) }
+            }
         case "dbg":
             note("JS: " + ((m["m"] as? String) ?? ""))
         case "err":
@@ -290,7 +319,7 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
     function send(o){try{window.webkit.messageHandlers.bg.postMessage(o)}catch(e){}}
     function dbg(m){send({t:'dbg',m:String(m)})}
     window.onerror=function(m,u,l){dbg('onerror '+m+' @'+l)};
-    dbg('Seite bereit');
+    send({t:'ready'});
     var bgSignal=null;
     function b64ToU8(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';
       var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
