@@ -7,6 +7,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         ServerCheck.refresh()           // at home or on the way? (Automatisch: Pi or web player)
+        LocalProxy.shared.checkAlive()  // Shorts preloading and own HLS need it
     }
 
     func application(_ application: UIApplication,

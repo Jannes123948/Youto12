@@ -102,7 +102,7 @@ final class SettingsViewController: UITableViewController {
             cell.detailTextLabel?.text = Settings.streamSource.title
             cell.accessoryType = .disclosureIndicator
         case .audioLanguage:
-            cell.textLabel?.text = "Tonspur"
+            cell.textLabel?.text = "Sprache (Tonspur)"
             cell.detailTextLabel?.text = Settings.audioLanguageTitle
             cell.accessoryType = .disclosureIndicator
         case .server:
@@ -171,7 +171,7 @@ final class SettingsViewController: UITableViewController {
                     self?.tableView.reloadData()
                 }
             }
-            presentMenu(entries, title: "Tonspur bei mehrsprachigen Videos (auch KI-Synchronisation)")
+            presentMenu(entries, title: "Sprache für alle Videos und Shorts (gibt es sie nicht, die Originalsprache)")
         case .server: askServerURL { [weak self] _ in self?.tableView.reloadData() }
         case .region: chooseRegion(cell)
         case .clearSearches: confirm("Suchverlauf löschen?") { Store.shared.clearSearches() }

@@ -97,6 +97,25 @@ final class LocalProxy {
         l.start(queue: queue)
     }
 
+    /// iOS may silently close the listening socket while the app is in the background: ask ourselves (1 s);
+    /// no HTTP answer → start a new listener (new port; playlists built afterwards use it).
+    func checkAlive() {
+        guard let base = baseURL, let url = URL(string: base + "/ping") else { return start() }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+        req.httpMethod = "GET"
+        URLSession.shared.dataTask(with: req) { _, response, _ in
+            guard !(response is HTTPURLResponse) else { return }
+            self.queue.async {
+                self.listener?.cancel()
+                self.listener = nil
+                self.lock.lock()
+                self.port = 0
+                self.lock.unlock()
+                self.startListener()
+            }
+        }.resume()
+    }
+
     /// e.g. "http://127.0.0.1:52345", nil while the server is not ready (then AVPlayer loads directly).
     var baseURL: String? {
         lock.lock()

@@ -126,9 +126,9 @@ o.append(conf(C_PR, "Release", common + [("DEBUG_INFORMATION_FORMAT", '"dwarf-wi
                                          ("SWIFT_COMPILATION_MODE", "wholemodule"), ("SWIFT_OPTIMIZATION_LEVEL", '"-O"'),
                                          ("VALIDATE_PRODUCT", "YES")]))
 tgt = [("ASSETCATALOG_COMPILER_APPICON_NAME", "AppIcon"), ("CODE_SIGN_STYLE", "Automatic"),
-       ("CURRENT_PROJECT_VERSION", "17"), ("INFOPLIST_FILE", "Youto12/Info.plist"),
+       ("CURRENT_PROJECT_VERSION", "18"), ("INFOPLIST_FILE", "Youto12/Info.plist"),
        ("IPHONEOS_DEPLOYMENT_TARGET", "12.0"), ("LD_RUNPATH_SEARCH_PATHS", '"$(inherited) @executable_path/Frameworks"'),
-       ("MARKETING_VERSION", "0.1.0"), ("PRODUCT_BUNDLE_IDENTIFIER", "com.youto12.app"),
+       ("MARKETING_VERSION", "0.1.5"), ("PRODUCT_BUNDLE_IDENTIFIER", "com.youto12.app"),
        ("PRODUCT_NAME", '"$(TARGET_NAME)"'), ("SWIFT_VERSION", "5.0"), ("TARGETED_DEVICE_FAMILY", '"1,2"')]
 o.append(conf(C_TD, "Debug", tgt))
 o.append(conf(C_TR, "Release", tgt))

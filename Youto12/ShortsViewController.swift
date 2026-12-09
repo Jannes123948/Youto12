@@ -14,6 +14,7 @@ final class ShortCell: UICollectionViewCell {
     private let favButton = UIButton(type: .system)
     private let channelButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
+    private let audioButton = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .whiteLarge)
     private let messageLabel = UILabel()
     private let pausedLabel = UILabel()
@@ -21,6 +22,7 @@ final class ShortCell: UICollectionViewCell {
     var onFavorite: (() -> Void)?
     var onChannel: (() -> Void)?
     var onShare: ((UIView) -> Void)?
+    var onAudio: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -48,7 +50,7 @@ final class ShortCell: UICollectionViewCell {
             l.shadowOffset = CGSize(width: 0, height: 1)
         }
 
-        for b in [favButton, channelButton, shareButton] {
+        for b in [favButton, channelButton, shareButton, audioButton] {
             b.setTitleColor(.white, for: .normal)
             b.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
             b.titleLabel?.numberOfLines = 2
@@ -65,8 +67,11 @@ final class ShortCell: UICollectionViewCell {
         favButton.addTarget(self, action: #selector(favTapped), for: .touchUpInside)
         channelButton.addTarget(self, action: #selector(channelTapped), for: .touchUpInside)
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
+        audioButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        audioButton.addTarget(self, action: #selector(audioTapped), for: .touchUpInside)
+        audioButton.isHidden = true
 
-        let buttons = UIStackView(arrangedSubviews: [favButton, channelButton, shareButton])
+        let buttons = UIStackView(arrangedSubviews: [audioButton, favButton, channelButton, shareButton])
         buttons.axis = .vertical
         buttons.spacing = 14
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -134,6 +139,13 @@ final class ShortCell: UICollectionViewCell {
         setLoading(false)
         showMessage(nil)
         setPaused(false)
+        setAudio(nil)
+    }
+
+    /// Short with several audio tracks: button with the current language ("DE", "EN" …), otherwise hidden
+    func setAudio(_ label: String?) {
+        audioButton.isHidden = label == nil
+        audioButton.setTitle(label.map { "Ton\n" + $0 }, for: .normal)
     }
 
     func configure(_ v: Video, favorite: Bool) {
@@ -171,6 +183,7 @@ final class ShortCell: UICollectionViewCell {
     @objc private func favTapped() { onFavorite?() }
     @objc private func channelTapped() { onChannel?() }
     @objc private func shareTapped() { onShare?(shareButton) }
+    @objc private func audioTapped() { onAudio?() }
 }
 
 // MARK: - Shorts-Player
@@ -212,7 +225,10 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private var prepared: [String: (Date, VideoDetails)] = [:]
     private var preparing = Set<String>()
     /// Source step that last worked; new Shorts start there and are preloaded with it
-    private var workingStep = 0
+    private var workingStep = 0 {
+        didSet { workingStepSince = Date() }
+    }
+    private var workingStepSince = Date()
     private static let preloadCount = 4
 
     init() {
@@ -491,6 +507,8 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         }
         visibleCell(i)?.setLoading(true)
         attemptLog = []
+        // a fallback source (YouTube-HLS or MP4) cannot be preloaded: after a minute try the first one again
+        if workingStep > 0 && Date().timeIntervalSince(workingStepSince) > 60 { workingStep = 0 }
         load(i, gen: gen, step: workingStep)
         if mode == .feed && i >= items.count - 4 { loadFeed(reset: false) }
     }
@@ -603,7 +621,14 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     /// If the item fails or shows no picture after 12 s, the next stream source is tried.
     private func watch(_ item: AVPlayerItem, i: Int, gen: Int, step: Int, source: String) {
         watchdog?.cancel()
-        statusObservation = item.observe(\.status, options: [.new]) { [weak self] it, _ in
+        statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] it, _ in
+            if it.status == .readyToPlay {
+                DispatchQueue.main.async {
+                    guard let self = self, gen == self.generation, self.player.currentItem === it else { return }
+                    self.updateAudioButton()
+                }
+                return
+            }
             guard it.status == .failed else { return }
             DispatchQueue.main.async {
                 guard let self = self, gen == self.generation, self.player.currentItem === it else { return }
@@ -627,6 +652,37 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         }
         watchdog = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: w)
+    }
+
+    // MARK: Tonspur
+
+    private func audioGroup(_ item: AVPlayerItem) -> AVMediaSelectionGroup? {
+        guard let g = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible), g.options.count > 1 else { return nil }
+        return g
+    }
+
+    private func updateAudioButton() {
+        guard let cell = visibleCell(current) else { return }
+        guard let item = player.currentItem, let g = audioGroup(item) else { return cell.setAudio(nil) }
+        let o = item.currentMediaSelection.selectedMediaOption(in: g)
+        let code = o?.extendedLanguageTag ?? o?.locale?.languageCode ?? "?"
+        cell.setAudio((code.components(separatedBy: "-").first ?? code).uppercased())
+    }
+
+    private func chooseAudio() {
+        guard let item = player.currentItem, let g = audioGroup(item) else { return }
+        let cur = item.currentMediaSelection.selectedMediaOption(in: g)
+        let list = g.options.map { o in
+            MenuEntry(o.displayName, checked: o == cur) { [weak self] in
+                item.select(o, in: g)
+                Settings.audioLanguage = AudioTracks.preferenceCode(
+                    language: o.extendedLanguageTag ?? o.locale?.languageCode, displayName: o.displayName)
+                // preloaded Shorts were built with the old choice
+                self?.prepared = [:]
+                self?.updateAudioButton()
+            }
+        }
+        presentMenu(list, title: "Tonspur (gilt auch für die nächsten Videos)")
     }
 
     @objc private func togglePause() {
@@ -682,6 +738,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             guard let self = self, indexPath.item < self.items.count, let id = self.items[indexPath.item].authorId else { return }
             self.openChannel(id: id, name: self.items[indexPath.item].author ?? "")
         }
+        cell.onAudio = { [weak self] in self?.chooseAudio() }
         cell.onShare = { [weak self] src in
             guard let self = self, indexPath.item < self.items.count, let url = self.items[indexPath.item].shareURL else { return }
             let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
