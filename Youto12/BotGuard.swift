@@ -204,7 +204,11 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
                 }
             }
             w.evaluateJavaScript("bgStart.apply(null, \(text)); 1") { _, e in
-                if let e = e { self.note("JS-Fehler Start: \(e.localizedDescription)") }
+                if let e = e as NSError? {
+                    let u = e.userInfo
+                    self.note("JS-Fehler Start: \(u["WKJavaScriptExceptionMessage"] ?? e.localizedDescription) "
+                        + "Zeile \(u["WKJavaScriptExceptionLineNumber"] ?? "?"):\(u["WKJavaScriptExceptionColumnNumber"] ?? "?")")
+                }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                 if !finished { self.pendingSnapshot?(.failure(Decipher.err("BotGuard: Zeitüberschreitung."))) }
