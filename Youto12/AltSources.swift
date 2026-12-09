@@ -325,7 +325,11 @@ extension InnerTube {
                     return done(.failure(APIError.message("④ Server: keine Streams geliefert.")))
                 }
                 let host = URL(string: base)?.host ?? base
-                self.finishDash(d, client: "SERVER", name: "④ Eigener Server (\(host))", done: done)
+                self.finishDash(d, client: "SERVER", name: "④ Eigener Server (\(host))") { r in
+                    // the Pi passes every byte through (about 7–8 Mbit/s): start at 720p at most, AVPlayer goes up
+                    if case .success(let d) = r { d.master?.preferStart(maxHeight: 720) }
+                    done(r)
+                }
             }
         }
     }
@@ -374,7 +378,9 @@ extension InnerTube {
                 if p.count == 2 { w = p[0]; h = p[1] }
             }
             let fps = Double(int(f["fps"]) ?? 30)
-            let codecs = HLSMaster.attribute(type, "codecs") ?? ""
+            // Invidious writes "avc1.4D401F", YouTube itself "avc1.4d401f": iOS 12 may drop the video track
+            // with the upper-case form (sound but no picture), so use YouTube's spelling
+            let codecs = (HLSMaster.attribute(type, "codecs") ?? "").lowercased()
             d.dash.append(DashFormat(url: url, itag: itag, codecs: codecs, isAudio: isAudio, width: w, height: h,
                                      bitrate: bitrate, label: HLSMaster.label(height: min(w, h), fps: fps),
                                      initEnd: ini.1, indexStart: idx.0, indexEnd: idx.1))
