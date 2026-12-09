@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (aktuell, Anmelde-Nachfrage bei ③), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (aktuell, ③ ohne Stream-Token, Pi-Bild-Fix), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -241,6 +241,9 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.2.2**: ③ zuerst ohne Stream-Token; ④: Codecs aus Invidious kleingeschrieben (`parseInvidious`, Invidious liefert
+  „avc1.4D401F“ → Nutzer: Pi ohne Bild; macOS spielt beides, Stream-Test `UPPER_CODECS=1`), Start ≤ 720p
+  (Pi reicht alles durch, gemessen ~7,5 Mbit/s).
 - **0.2.0**: Beim Wählen von ③ fragt `confirmGoogleAccount` (Account.swift, UIViewController-Erweiterung) „Bist du … angemeldet?“
   Ja/Nein; ohne Anmeldung → `LoginViewController`, danach ③.
 - **0.1.6**: ③ bindet das Stream-Token an die datasyncId (angemeldet) und setzt es vor `/file/index.m3u8`; Shorts > 55 s
