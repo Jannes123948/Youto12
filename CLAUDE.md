@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (aktuell, Automatisch = Pi → Android-VR → Web, BotGuard-Fix), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (aktuell, ③ = Web-HLS mit Anmeldung + PO-Token), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -91,7 +91,12 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   vom Heimanschluss nach dem Anfang mit 403 ab (= 1:02), auch mit Web-Token** (iOS braucht App-Attest-Token);
   WEB/MWEB (mit sts) liefern auch mit Token nur SABR (+ itag 18); TVHTML5 „Seite muss neu geladen werden“.
   **Android-VR lädt komplett in 1080p** (ohne Token). Von GitHub aus: alle Clients LOGIN_REQUIRED (Bot-Prüfung).
-  HD per PO-Token ginge nur mit eigenem SABR-Protokoll (UMP/Protobuf) – nicht umgesetzt.
+  **Ab 0.1.0 ist ③ = WEB-Client mit Safari-UA `…Version/15.5 Safari/605.1.15,gzip(gfe)` (wie yt-dlp „web_safari“),
+  angemeldet (Cookies), Player-Token (Video-ID) + sts → `hlsManifestUrl` (avc1+AAC, itag 95 = 720p, 96 = 1080p),
+  Stream-Token als `/pot/<token>` im Manifest-Pfad, `/n/` im Pfad wird gelöst. Token-Bindung: Video-ID (YouTube-Experiment
+  laut yt-dlp-Issues 12/2026), sonst datasyncId, sonst visitorData – `firstWorking` probiert Master + erstes Segment.
+  Laut Nutzerberichten (yt-dlp #18181, #17456) liefern web_safari/web_embedded so 720p/1080p; **ohne Konto** (eigener Test)
+  nur SABR bzw. web_embedded „nicht verfügbar“. **Mit Konto ungetestet.**
   ④ Invidious `/api/v1/videos/<id>?local=true` → eigenes HLS über den Proxy (Client „SERVER“).
   Proxy-Auffrischung: `streamURLs` → `altStreamURLs` für TVHTML5/IOS_PO/SERVER.
   Web-Test `webtest.yml` (macOS-WKWebView): von GitHub aus nicht aussagekräftig (Fehler 150 bzw. startet nicht).
@@ -108,9 +113,10 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
 - **Web-Player schneller (0.0.9):** startet schon in `loadDetails`, Übergabe sobald `readyState >= 1`, bleibt danach
   geladen (`parkedWeb`, nächstes Video per `loadVideoById`); HLS-Adresse → `HLSMaster` → Qualitätsstufen.
 - **Automatisch:** `Settings.effectiveSource(for: videoId)`: bei `.auto` → `.server`, wenn `ServerCheck` den Pi
-  erreicht (`/api/v1/stats`, 2 s, 60 s gemerkt; beim Start/Aktivwerden), sonst **`.vr`** (Android-VR, HD, seit
-  12/2026), für Videos in `Settings.autoWebVideos` `.web`. Fehler über den Pi → unerreichbar markieren und neu laden
-  (→ VR); VR lehnt ab oder bricht 3× ab (`PlayerManager.recover`) → Video in `autoWebVideos` → Web-Player.
+  erreicht (`/api/v1/stats`, 2 s, 60 s gemerkt; beim Start/Aktivwerden), sonst Stufe je Video (`autoStage`):
+  0 = **`.vr`** (Android-VR, HD), 1 = `.potoken` (nur angemeldet), 2 = `.web`. Fehler über den Pi → unerreichbar
+  markieren und neu laden (→ VR); Weg lehnt ab oder bricht 3× ab (`PlayerManager.recover`) → `Settings.autoFallBack`
+  (Grund in `autoLog` → Stream-Infos „Übersprungen“).
   Shorts nehmen bei Automatisch weiter `.own`. Alter Weg = `.own` („Eigener Player“).
   **Web-Weg unter iOS 12 nur 360p** (getestet 11/2026): YouTube gibt Browsern ohne MSE nur `formats` 360p, HD nur über
   SABR; WEB-`hlsManifestUrl` (selten) bis 1080p, aber Segmente → 403 (PO-Token/n). HD also nur über ④ oder Android-VR.
@@ -220,6 +226,7 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.1.0**: ③ = YouTube-HLS bis 1080p mit Anmeldung + PO-Token (web_safari); Automatisch = Pi → VR → ③ → Web.
 - **0.0.9.2**: „Automatisch“ unterwegs über Android-VR in HD (Web nur noch bei Ablehnung), BotGuard-Fix; PO-Token
   bringt kein HD (iOS 403, Web nur SABR).
 - **0.0.9.1**: „Automatisch“ = zu Hause Pi in HD, sonst Web-Player; Vollbild-⚙ nur mit der Steuerung.
