@@ -47,7 +47,7 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
 
     private func note(_ s: String) {
         log.append(s)
-        if log.count > 10 { log.removeFirst(log.count - 10) }
+        if log.count > 30 { log.removeFirst(log.count - 30) }
     }
 
     /// Tokens bound to `identifiers` (visitor data, video ID). Calls back on the main thread.
@@ -105,6 +105,8 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
                 guard let ch = BotGuard.challenge(raw) else {
                     return done(.failure(Decipher.err("BotGuard: unbekannte Antwort von Create.")))
                 }
+                self.note("Create: Programm \(ch.program.count) Zeichen, Skript " + (ch.wrappedScript != nil
+                    ? "eingebettet (\(ch.wrappedScript!.count))" : "von " + (ch.scriptURL ?? "–")) + ", Name \(ch.globalName)")
                 self.loadInterpreter(ch) { r in
                     switch r {
                     case .failure(let e): done(.failure(e))
@@ -201,7 +203,9 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
                     }
                 }
             }
-            w.evaluateJavaScript("bgStart.apply(null, \(text))", completionHandler: nil)
+            w.evaluateJavaScript("bgStart.apply(null, \(text)); 1") { _, e in
+                if let e = e { self.note("JS-Fehler Start: \(e.localizedDescription)") }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                 if !finished { self.pendingSnapshot?(.failure(Decipher.err("BotGuard: Zeitüberschreitung."))) }
             }
@@ -221,7 +225,9 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
             if case .failure = r { self.integrityToken = nil }      // start over next time
             done(r)
         }
-        w.evaluateJavaScript("bgMint.apply(null, \(text))", completionHandler: nil)
+        w.evaluateJavaScript("bgMint.apply(null, \(text)); 1") { _, e in
+            if let e = e { self.note("JS-Fehler Mint: \(e.localizedDescription)") }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             if !finished { self.pendingMint?(.failure(Decipher.err("BotGuard: Token-Erzeugung hängt."))) }
         }
@@ -237,6 +243,8 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
         case "mint":
             let map = (m["r"] as? [String: String]) ?? [:]
             pendingMint?(map.isEmpty ? .failure(Decipher.err("BotGuard: kein Token.")) : .success(map))
+        case "dbg":
+            note("JS: " + ((m["m"] as? String) ?? ""))
         case "err":
             let e = Decipher.err("BotGuard: " + ((m["m"] as? String) ?? "?"))
             note(e.localizedDescription)
@@ -276,6 +284,9 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
     private static let page = """
     <!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script>
     function send(o){try{window.webkit.messageHandlers.bg.postMessage(o)}catch(e){}}
+    function dbg(m){send({t:'dbg',m:String(m)})}
+    window.onerror=function(m,u,l){dbg('onerror '+m+' @'+l)};
+    dbg('Seite bereit');
     var bgSignal=null;
     function b64ToU8(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';
       var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
@@ -285,15 +296,18 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
       try{
         (0,eval)(script);
         var vm=window[globalName];
+        dbg('Skript geladen, VM '+(typeof vm)+(vm?' a='+typeof vm.a:''));
         if(!vm||!vm.a){send({t:'err',m:'VM fehlt ('+globalName+')'});return}
         var fns=null;
         var cb=function(a,b,c,d){fns={snap:a,shut:b,pass:c,cam:d}};
-        vm.a(program,cb,true,undefined,function(){},[[],[]]);
+        var ret=vm.a(program,cb,true,undefined,function(){},[[],[]]);
+        dbg('vm.a fertig, Rückgabe '+(Array.isArray(ret)?'Liste '+ret.length:typeof ret)+', Funktionen '+(fns?Object.keys(fns).filter(function(k){return typeof fns[k]==='function'}).join(','):'keine'));
         var tries=0;
         var wait=function(){
           if(fns&&fns.snap){
             var out=[];
-            fns.snap(function(r){bgSignal=out;send({t:'snap',r:r})},[undefined,undefined,out,undefined]);
+            dbg('Snapshot startet nach '+tries+' Versuchen');
+            fns.snap(function(r){bgSignal=out;dbg('Snapshot fertig, Länge '+(r?r.length:0)+', Signal '+out.length);send({t:'snap',r:r})},[undefined,undefined,out,undefined]);
           }else if(++tries<200){setTimeout(wait,50)}else{send({t:'err',m:'keine VM-Funktionen'})}
         };
         wait();
