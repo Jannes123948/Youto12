@@ -20,6 +20,12 @@ final class HLSMaster {
     /// Additional playlists served via `HLSLoader` (key = file name in the URL).
     let media: [String: String]
     let isPortrait: Bool
+    /// YouTube's HLS with one set of variants per language (③): the languages, and the one kept
+    private(set) var audioChoices: [AudioChoice] = []
+    private(set) var audioCode: String?
+    /// YouTube's original master text, to pick another language later
+    private(set) var sourceText: String?
+
     /// AVPlayer starts with the first variant listed. Shorts set a moderate level here (up to 720p),
     /// so the preloaded first seconds (see `LocalProxy.preload`) are exactly what the player asks for.
     var startLabel: String?
@@ -62,7 +68,116 @@ final class HLSMaster {
             i += 1
         }
         guard !variants.isEmpty else { return nil }
-        self.init(header: header, variants: variants, audioVariant: nil, media: [:], isPortrait: portrait)
+        let lang = HLSMaster.pickLanguage(header: header, variants: variants)
+        self.init(header: lang.header, variants: lang.variants, audioVariant: nil, media: [:], isPortrait: portrait)
+        audioChoices = lang.choices
+        audioCode = lang.code
+        sourceText = text
+    }
+
+    struct AudioChoice {
+        let code: String
+        let name: String
+    }
+
+    private struct AudioTag {
+        let lang: String
+        let kind: String
+        let extra: Bool
+    }
+
+    private static func tag(xtags: String?, language: String?, name: String?, contentId: String?) -> AudioTag? {
+        var x: [String: String] = [:]
+        for part in (xtags ?? "").components(separatedBy: ":") {
+            let kv = part.components(separatedBy: "=")
+            if kv.count == 2 { x[kv[0]] = kv[1] }
+        }
+        let lang = x["lang"] ?? language ?? contentId?.components(separatedBy: ".").first ?? ""
+        var kind = x["acont"] ?? ""
+        if kind.isEmpty, let n = name?.lowercased(), n.contains("original") { kind = "original" }
+        if lang.isEmpty && kind.isEmpty { return nil }
+        return AudioTag(lang: lang, kind: kind, extra: x["drc"] != nil || x["vb"] != nil)
+    }
+
+    /// xtags in a YouTube URL: path segment `/xtags/<value>/` or query parameter
+    private static func uriXtags(_ uri: String) -> String? {
+        if let r = uri.range(of: "/xtags/") {
+            let rest = uri[r.upperBound...]
+            return String(rest.prefix(while: { $0 != "/" && $0 != "?" })).removingPercentEncoding
+        }
+        return URLComponents(string: uri)?.queryItems?.first { $0.name == "xtags" }?.value
+    }
+
+    private static func setAttribute(_ line: String, _ name: String, _ value: String) -> String {
+        if let r = line.range(of: "," + name + "=") ?? line.range(of: ":" + name + "=") {
+            let start = line.index(r.upperBound, offsetBy: 0)
+            let end = line[start...].firstIndex(of: ",") ?? line.endIndex
+            return line.replacingCharacters(in: start..<end, with: value)
+        }
+        return line + "," + name + "=" + value
+    }
+
+    static func languageName(_ lang: String, kind: String) -> String {
+        let base = lang.components(separatedBy: "-").first ?? lang
+        var n = Locale(identifier: "de_DE").localizedString(forLanguageCode: base) ?? lang
+        if kind == "original" { n += " (Original)" } else if kind == "dubbed-auto" { n += " (KI)" }
+        return n
+    }
+
+    /// Several languages in YouTube's HLS: either one set of variants per language (each with its own audio
+    /// group) → keep the preferred language only; or one audio group with several renditions → mark the preferred
+    /// one DEFAULT (the others stay selectable under ⚙ → Tonspur). Preference as for the DASH tracks.
+    private static func pickLanguage(header: [String], variants: [Variant])
+        -> (header: [String], variants: [Variant], choices: [AudioChoice], code: String?) {
+        var groups: [String: [(index: Int, tag: AudioTag?)]] = [:]
+        for (i, l) in header.enumerated() where l.hasPrefix("#EXT-X-MEDIA:") && attribute(l, "TYPE") == "AUDIO" {
+            guard let g = attribute(l, "GROUP-ID") else { continue }
+            let t = tag(xtags: attribute(l, "YT-EXT-XTAGS"), language: attribute(l, ",LANGUAGE") ?? attribute(l, ":LANGUAGE"),
+                        name: attribute(l, "NAME"), contentId: attribute(l, "YT-EXT-AUDIO-CONTENT-ID"))
+            groups[g, default: []].append((i, t))
+        }
+        let vtags: [AudioTag?] = variants.map { v in
+            if let t = tag(xtags: attribute(v.info, "YT-EXT-XTAGS") ?? uriXtags(v.uri), language: nil, name: nil,
+                           contentId: attribute(v.info, "YT-EXT-AUDIO-CONTENT-ID")) { return t }
+            if let g = attribute(v.info, ",AUDIO"), let r = groups[g], r.count == 1 { return r[0].tag }
+            return nil
+        }
+        let all = vtags.compactMap { $0 }
+        let plain = all.filter { !$0.extra }
+        let pool = plain.isEmpty ? all : plain
+        let rank: (AudioTag) -> Int = { AudioTracks.score(lang: $0.lang, kind: $0.kind) }
+        let code: (AudioTag) -> String = { $0.kind == "original" ? "original" : ($0.lang.components(separatedBy: "-").first ?? $0.lang) }
+        let langs = Set(pool.map { $0.lang.lowercased() })
+        if langs.count > 1, let best = pool.min(by: { rank($0) < rank($1) }) {
+            var kept: [Variant] = []
+            for (i, v) in variants.enumerated() {
+                if let t = vtags[i], t.lang.lowercased() == best.lang.lowercased(), t.extra == best.extra { kept.append(v) }
+            }
+            let used = Set(kept.compactMap { attribute($0.info, ",AUDIO") })
+            let h = header.filter { l in
+                guard l.hasPrefix("#EXT-X-MEDIA:"), attribute(l, "TYPE") == "AUDIO", let g = attribute(l, "GROUP-ID") else { return true }
+                return used.contains(g)
+            }
+            var seen = Set<String>()
+            var choices: [AudioChoice] = []
+            for t in pool.sorted(by: { (rank($0), languageName($0.lang, kind: $0.kind)) < (rank($1), languageName($1.lang, kind: $1.kind)) })
+                where seen.insert(t.lang.lowercased()).inserted {
+                choices.append(AudioChoice(code: code(t), name: languageName(t.lang, kind: t.kind)))
+            }
+            return (h, kept.isEmpty ? variants : kept, choices, code(best))
+        }
+        // one group, several renditions: mark the preferred one as default
+        var h = header
+        for (_, list) in groups where list.count > 1 {
+            let tagged = list.filter { $0.tag != nil }
+            let prefer = tagged.filter { !$0.tag!.extra }
+            guard let best = (prefer.isEmpty ? tagged : prefer).min(by: { rank($0.tag!) < rank($1.tag!) }) else { continue }
+            for r in list {
+                let yes = r.index == best.index ? "YES" : "NO"
+                h[r.index] = setAttribute(setAttribute(h[r.index], "DEFAULT", yes), "AUTOSELECT", yes)
+            }
+        }
+        return (h, variants, [], nil)
     }
 
     static func label(height: Int, fps: Double) -> String {
@@ -234,7 +349,12 @@ enum AudioTracks {
     }
 
     private static func score(_ f: DashFormat) -> Int {
-        let lang = (f.language ?? "").lowercased(), kind = f.audioKind ?? ""
+        return score(lang: f.language ?? "", kind: f.audioKind ?? "")
+    }
+
+    /// 0 = best. "auto" = like YouTube for a German user: German (also AI dubbing) if there is one, else the original.
+    static func score(lang rawLang: String, kind: String) -> Int {
+        let lang = rawLang.lowercased()
         let pref = preference.lowercased()
         switch pref {
         case "original":

@@ -727,6 +727,19 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                 }
                 return ("Tonspur (wird gemerkt)", list)
             })
+        } else if webPlayer == nil, let m = details?.master, m.audioChoices.count > 1 {
+            // YouTube's HLS (③): one set of variants per language → choosing rebuilds the master
+            let current = m.audioCode
+            entries.append(MenuEntry.sub("Tonspur", icon: "🔊",
+                                         detail: m.audioChoices.first { $0.code == current }?.name ?? "–") { [weak self] in
+                let list = m.audioChoices.map { c in
+                    MenuEntry(c.name, checked: c.code == current) { [weak self] in
+                        Settings.audioLanguage = c.code
+                        self?.reloadAudioLanguage()
+                    }
+                }
+                return ("Tonspur (wird gemerkt)", list)
+            })
         }
         let speed = pm.speed
         entries.append(MenuEntry.sub("Wiedergabegeschwindigkeit", icon: "⏱", detail: speed == 1 ? "Normal" : Fmt.speed(speed)) {
@@ -775,6 +788,18 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             guard let self = self, self.activeCaption?.url == track.url else { return }
             self.cues = list
         }
+    }
+
+    /// Same video, other language from YouTube's HLS (③), at the same position and quality
+    private func reloadAudioLanguage() {
+        guard var d = details, let text = d.master?.sourceText, let m = HLSMaster(text: text) else { return }
+        m.startLabel = d.master?.startLabel
+        d.master = m
+        details = d
+        let opts = Streams.options(for: d)
+        let label = pm.currentOption?.label
+        guard let o = opts.first(where: { $0.label == label }) ?? Streams.preferred(opts) else { return }
+        pm.play(d, options: opts, option: o, startAt: pm.position, isRecovery: true)
     }
 
     private func showStreamInfo() {

@@ -25,8 +25,9 @@ enum Streams {
                 out.append(StreamOption(label: q.label, kind: .hls(q.label), height: q.height, audioOnly: false))
             }
         }
-        if let u = d.hlsURL {
-            // YouTube's original stream without our own playlist, as a fallback
+        if let u = d.hlsURL, (d.master?.audioChoices.count ?? 0) <= 1 {
+            // YouTube's original stream without our own playlist, as a fallback (not with several
+            // languages as separate variants: AVPlayer would take the first one, e.g. Italian)
             out.append(StreamOption(label: d.master == nil ? (live ? "Live" : "Auto") : "Auto (direkt)",
                                     kind: .url(u), height: 99_999, audioOnly: false))
         }

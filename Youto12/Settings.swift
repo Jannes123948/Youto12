@@ -107,7 +107,7 @@ enum Settings {
     }
 
     static let audioLanguages: [(String, String)] = [
-        ("auto", "Automatisch (Deutsch, sonst Original)"), ("original", "Immer Original"),
+        ("auto", "Wie YouTube (Deutsch, sonst Original)"), ("original", "Immer Original"),
         ("de", "Deutsch"), ("en", "Englisch")
     ]
 
