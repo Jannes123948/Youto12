@@ -130,6 +130,9 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Web-Weg unter iOS 12 nur 360p** (getestet 11/2026): YouTube gibt Browsern ohne MSE nur `formats` 360p, HD nur über
   SABR; WEB-`hlsManifestUrl` (selten) bis 1080p, aber Segmente → 403 (PO-Token/n). HD also nur über ④ oder Android-VR.
   Vollbild-⚙ erscheint per Tippen mit der AVKit-Steuerung, verschwindet nach 3,5 s beim Abspielen.
+- **Lange Shorts (nach 0.1.5):** Android-Streams brechen ohne PO-Token nach ~1 Minute ab (403) → Shorts > 55 s
+  (`lengthSeconds` aus der Android-Antwort) holt Schritt 0 über `longSource`: Pi (erreichbar, Weg auto/server) oder ③
+  (angemeldet, Weg auto/potoken); scheitert das, bleibt die Android-Quelle.
 - **Shorts-Quellen (0.0.8.1):** Schritt 0 = Android-Client mit eigenem HLS (nur so lassen sich die ersten 10 s in
   den Proxy vorladen), 1 = normaler Weg (`player(forShorts:)`, nie Web-Player), 2 = Android-MP4. `workingStep`
   merkt die zuletzt funktionierende Quelle; Vorladen (`prepared`, Schlüssel `id#step`) nutzt sie.
