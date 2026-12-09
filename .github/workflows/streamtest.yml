@@ -26,6 +26,12 @@ jobs:
       - name: Android-VR über Proxy
         continue-on-error: true
         run: ./streamtest VR proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
+      - name: Codecs großgeschrieben wie bei Invidious (Pi)
+        continue-on-error: true
+        env:
+          UPPER_CODECS: "1"
+          DURATION: "40"
+        run: ./streamtest VR proxy ${{ github.event.inputs.video || 'dQw4w9WgXcQ' }}
       - name: Simulierte Sperre ab 1 Minute (iOS) → Client-Wechsel
         continue-on-error: true
         env:

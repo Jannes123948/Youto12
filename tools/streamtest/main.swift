@@ -63,7 +63,13 @@ func fetchFormats(_ id: String, _ client: String) -> [DashFormat] {
                   let iE = Int(((f["indexRange"] as? [String: Any])?["end"] as? String) ?? ""),
                   mime.hasPrefix("video/mp4") || mime.hasPrefix("audio/mp4") else { continue }
             let w = (f["width"] as? Int) ?? 0, h = (f["height"] as? Int) ?? 0
-            out.append(DashFormat(url: url, itag: itag, codecs: HLSMaster.attribute(mime, "codecs") ?? "",
+            var codecs = HLSMaster.attribute(mime, "codecs") ?? ""
+            // UPPER_CODECS=1: codec strings as Invidious sends them ("avc1.4D401F")
+            if ProcessInfo.processInfo.environment["UPPER_CODECS"] == "1" {
+                let p = codecs.components(separatedBy: ".")
+                if p.count == 2 { codecs = p[0] + "." + p[1].uppercased() }
+            }
+            out.append(DashFormat(url: url, itag: itag, codecs: codecs,
                                   isAudio: mime.hasPrefix("audio"), width: w, height: h,
                                   bitrate: (f["bitrate"] as? Int) ?? 0,
                                   label: HLSMaster.label(height: min(w, h), fps: Double((f["fps"] as? Int) ?? 30)),
