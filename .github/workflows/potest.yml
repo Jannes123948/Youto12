@@ -1,0 +1,31 @@
+name: PO-Token-Test (Weg 3)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Youto12/BotGuard.swift"
+      - "tools/potest/**"
+      - ".github/workflows/potest.yml"
+  workflow_dispatch:
+    inputs:
+      video:
+        description: "Video-ID"
+        required: false
+        default: "aqz-KE-bpKQ"
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Löser bauen (Safari 12)
+        run: sh tools/solver/build.sh
+
+      - name: Test kompilieren
+        run: swiftc -O tools/potest/main.swift Youto12/BotGuard.swift Youto12/Decipher.swift -o potest
+
+      - name: Test ausführen
+        run: ./potest "${{ github.event.inputs.video || 'aqz-KE-bpKQ' }}"

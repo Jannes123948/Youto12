@@ -1,5 +1,8 @@
-import UIKit
+import Foundation
 import WebKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Weg ③: creates a PO token ("proof of origin") the way YouTube's web player does it: the BotGuard program from
 /// YouTube runs in a hidden web view (a real browser engine), its answer is exchanged for an integrity token,
@@ -11,6 +14,16 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
     private static let requestKey = "O43z0dpjhgX20SCx4KAo"
     private static let apiKey = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 12_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1"
+
+    /// Where the hidden web view lives (tests on macOS put it into their own window)
+    static var attach: (WKWebView) -> Void = { w in
+        #if canImport(UIKit)
+        w.alpha = 0.01
+        w.isUserInteractionEnabled = false
+        // attach to the window so the page's timers are not throttled
+        UIApplication.shared.keyWindow?.insertSubview(w, at: 0)
+        #endif
+    }
 
     private var web: WKWebView?
     private var integrityExpires = Date.distantPast
@@ -151,10 +164,7 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
         cfg.userContentController.add(WeakBGHandler(self), name: "bg")
         let w = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2), configuration: cfg)
         w.customUserAgent = BotGuard.ua
-        w.alpha = 0.01
-        w.isUserInteractionEnabled = false
-        // attach to the window so the page's timers are not throttled
-        UIApplication.shared.keyWindow?.insertSubview(w, at: 0)
+        BotGuard.attach(w)
         web = w
         w.loadHTMLString(BotGuard.page, baseURL: URL(string: "https://www.youtube.com/"))
         // give the page a moment to set up its functions
