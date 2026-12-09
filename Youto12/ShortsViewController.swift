@@ -570,10 +570,33 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     /// Step 1 = the normal path (never the web player), step 2 = Android client MP4 360p.
     private static func fetch(_ id: String, step: Int, done: @escaping (Result<VideoDetails, Error>) -> Void) {
         switch step {
-        case 0: InnerTube.shared.playerAlternative(id, step: 1, done: done)
+        case 0:
+            InnerTube.shared.playerAlternative(id, step: 1) { r in
+                // Android streams stop after about a minute without PO token (HTTP 403):
+                // longer Shorts via the Pi (at home) or ③ (signed in), otherwise as before
+                guard case .success(let d) = r, (d.video.lengthSeconds ?? 0) > 55,
+                      longSource(id, done: { r2 in
+                          if case .success = r2 { done(r2) } else { done(r) }
+                      }) else { return done(r) }
+            }
         case 1: InnerTube.shared.player(id, forShorts: true, done: done)
         default: InnerTube.shared.playerAlternative(id, step: 2, done: done)
         }
+    }
+
+    /// Source for Shorts longer than a minute; false if there is none (no Pi, not signed in).
+    private static func longSource(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) -> Bool {
+        let main: (Result<VideoDetails, Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
+        let way = Settings.streamSource
+        if ServerCheck.reachable && (way == .auto || way == .server) {
+            InnerTube.shared.serverPlayer(id, done: main)
+            return true
+        }
+        if Account.isLoggedIn && (way == .auto || way == .potoken) {
+            InnerTube.shared.poTokenPlayer(id, done: main)
+            return true
+        }
+        return false
     }
 
     /// Loads the stream data of the next Shorts in advance (only Shorts, at most 4 ahead).
