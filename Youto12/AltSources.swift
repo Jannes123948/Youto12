@@ -203,8 +203,10 @@ extension InnerTube {
                                     return
                                 }
                                 let names = ["Konto", "Video", "Besucher"].suffix(ids.count)
-                                let candidates = zip(ids, names).compactMap { pair -> (String, String)? in
-                                    tokens[pair.0].map { ($0, pair.1) }
+                                // web_safari's HLS needs no stream token according to yt-dlp (PO-Token-Guide);
+                                // a wrongly bound one is refused with 403 → first without, then the tokens
+                                let candidates: [(String?, String)] = [(nil, "ohne")] + zip(ids, names).compactMap {
+                                    pair -> (String?, String)? in tokens[pair.0].map { ($0, pair.1) }
                                 }
                                 self.fixN(hls.absoluteString) { manifest in
                                     self.firstWorking(manifest, candidates, tried: []) { r in
@@ -214,7 +216,7 @@ extension InnerTube {
                                         case .success(let (url, master, which)):
                                             d.hlsURL = url
                                             d.master = master
-                                            d.sourceName = "③ Web-HLS + PO-Token (angemeldet, Token: \(which))"
+                                            d.sourceName = "③ Web-HLS (angemeldet, Stream-Token: \(which))"
                                             done(.success(d))
                                         }
                                     }
@@ -255,7 +257,7 @@ extension InnerTube {
 
     /// Tries the stream tokens in order: master + first segment of the smallest variant must load.
     /// `tried` collects what happened, for the error message ("Konto: Stück 403 …").
-    private func firstWorking(_ manifest: String, _ tokens: [(String, String)], tried: [String],
+    private func firstWorking(_ manifest: String, _ tokens: [(String?, String)], tried: [String],
                               done: @escaping (Result<(URL, HLSMaster, String), Error>) -> Void) {
         guard let first = tokens.first else {
             return done(.failure(APIError.message("Stream-Token abgelehnt – " + tried.joined(separator: "; "))))
@@ -264,15 +266,18 @@ extension InnerTube {
         let next: (String) -> Void = { why in
             self.firstWorking(manifest, Array(tokens.dropFirst()), tried: tried + [name + ": " + why], done: done)
         }
-        guard let url = URL(string: InnerTube.manifestWithPot(manifest, pot)) else { return next("Adresse") }
+        guard let url = URL(string: pot.map { InnerTube.manifestWithPot(manifest, $0) } ?? manifest) else {
+            return next("Adresse")
+        }
         var req = URLRequest(url: url)
         req.setValue(InnerTube.safariUA, forHTTPHeaderField: "User-Agent")
         session.dataTask(with: req) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200, let text = data.flatMap({ String(data: $0, encoding: .utf8) }),
                   let master = HLSMaster(text: text),
-                  let small = master.variants.min(by: { $0.bandwidth < $1.bandwidth }),
-                  let vu = URL(string: small.uri, relativeTo: url) else {
+                  // the variant AVPlayer starts with (the first one of the Auto list)
+                  let start = master.ordered.first,
+                  let vu = URL(string: start.uri, relativeTo: url) else {
                 return next("Liste HTTP \(code)")
             }
             self.session.dataTask(with: vu) { data, response, _ in
@@ -282,7 +287,10 @@ extension InnerTube {
                 guard c2 == 200, let s = seg, let su = URL(string: s, relativeTo: vu) else {
                     return next("Stufe HTTP \(c2)")
                 }
-                self.session.dataTask(with: su) { _, response, _ in
+                var sr = URLRequest(url: su)
+                sr.setValue("AppleCoreMedia/1.0.0.16H71 (iPhone; U; CPU OS 12_5 like Mac OS X; de_de)",
+                            forHTTPHeaderField: "User-Agent")
+                self.session.dataTask(with: sr) { _, response, _ in
                     let c3 = (response as? HTTPURLResponse)?.statusCode ?? 0
                     if c3 == 200 || c3 == 206 { done(.success((url, master, name))) } else { next("Stück HTTP \(c3)") }
                 }.resume()
