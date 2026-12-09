@@ -84,7 +84,14 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **TV-Client selbst wird abgelehnt** (Windows: „Seite muss neu geladen werden“, GitHub: LOGIN_REQUIRED Bot-Prüfung);
   bei Anmeldung werden Cookies mitgeschickt. WEB/MWEB liefern 11/2026 nur SABR (keine URLs).
   ③ `BotGuard.swift`: `jnn/v1/Create` → Interpreter im versteckten WKWebView → `GenerateIT` → Minter;
-  Token für visitorData (`visitor_id`) als `&pot=` an iOS-Streams + Player-Token für die Video-ID. Ungetestet.
+  Token für visitorData (`visitor_id`) als `&pot=` an iOS-Streams + Player-Token für die Video-ID.
+  **Test 12/2026** (`potest.yml`, macOS-WKWebView; Token für eine vorgegebene Besucher-ID per Eingabe `visitor`,
+  dann Streams vom Windows-PC mit Python geprüft): BotGuard liefert Token in ~2 s (Fehler vorher: VM startete,
+  bevor die versteckte Seite geladen war → jetzt Meldung `ready` abwarten). Aber: **iOS- und Android-Streams brechen
+  vom Heimanschluss nach dem Anfang mit 403 ab (= 1:02), auch mit Web-Token** (iOS braucht App-Attest-Token);
+  WEB/MWEB (mit sts) liefern auch mit Token nur SABR (+ itag 18); TVHTML5 „Seite muss neu geladen werden“.
+  **Android-VR lädt komplett in 1080p** (ohne Token). Von GitHub aus: alle Clients LOGIN_REQUIRED (Bot-Prüfung).
+  HD per PO-Token ginge nur mit eigenem SABR-Protokoll (UMP/Protobuf) – nicht umgesetzt.
   ④ Invidious `/api/v1/videos/<id>?local=true` → eigenes HLS über den Proxy (Client „SERVER“).
   Proxy-Auffrischung: `streamURLs` → `altStreamURLs` für TVHTML5/IOS_PO/SERVER.
   Web-Test `webtest.yml` (macOS-WKWebView): von GitHub aus nicht aussagekräftig (Fehler 150 bzw. startet nicht).
@@ -100,9 +107,11 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   den iOS-12-Fehler (springende Knöpfe), nicht durchscheinend.
 - **Web-Player schneller (0.0.9):** startet schon in `loadDetails`, Übergabe sobald `readyState >= 1`, bleibt danach
   geladen (`parkedWeb`, nächstes Video per `loadVideoById`); HLS-Adresse → `HLSMaster` → Qualitätsstufen.
-- **Automatisch (0.0.9.1):** `Settings.effectiveSource`: bei `.auto` → `.server`, wenn `ServerCheck` den Pi erreicht
-  (`/api/v1/stats`, 2 s, 60 s gemerkt; beim Start/Aktivwerden), sonst `.web`. Fehler über den Pi → als unerreichbar
-  markieren und neu laden (→ Web). Alter Weg = `.own` („Eigener Player“).
+- **Automatisch:** `Settings.effectiveSource(for: videoId)`: bei `.auto` → `.server`, wenn `ServerCheck` den Pi
+  erreicht (`/api/v1/stats`, 2 s, 60 s gemerkt; beim Start/Aktivwerden), sonst **`.vr`** (Android-VR, HD, seit
+  12/2026), für Videos in `Settings.autoWebVideos` `.web`. Fehler über den Pi → unerreichbar markieren und neu laden
+  (→ VR); VR lehnt ab oder bricht 3× ab (`PlayerManager.recover`) → Video in `autoWebVideos` → Web-Player.
+  Shorts nehmen bei Automatisch weiter `.own`. Alter Weg = `.own` („Eigener Player“).
   **Web-Weg unter iOS 12 nur 360p** (getestet 11/2026): YouTube gibt Browsern ohne MSE nur `formats` 360p, HD nur über
   SABR; WEB-`hlsManifestUrl` (selten) bis 1080p, aber Segmente → 403 (PO-Token/n). HD also nur über ④.
   Vollbild-⚙ erscheint per Tippen mit der AVKit-Steuerung, verschwindet nach 3,5 s beim Abspielen.
