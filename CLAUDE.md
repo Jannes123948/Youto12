@@ -93,8 +93,12 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Android-VR lädt komplett in 1080p** (ohne Token). Von GitHub aus: alle Clients LOGIN_REQUIRED (Bot-Prüfung).
   **Ab 0.1.0 ist ③ = WEB-Client mit Safari-UA `…Version/15.5 Safari/605.1.15,gzip(gfe)` (wie yt-dlp „web_safari“),
   angemeldet (Cookies), Player-Token (Video-ID) + sts → `hlsManifestUrl` (avc1+AAC, itag 95 = 720p, 96 = 1080p),
-  Stream-Token als `/pot/<token>` im Manifest-Pfad, `/n/` im Pfad wird gelöst. Token-Bindung: Video-ID (YouTube-Experiment
-  laut yt-dlp-Issues 12/2026), sonst datasyncId, sonst visitorData – `firstWorking` probiert Master + erstes Segment.
+  Stream-Token als `/pot/<token>` im Manifest-Pfad **vor** `/file/index.m3u8` (`manifestWithPot`, wie yt-dlp; dahinter
+  → 403), `/n/` im Pfad wird gelöst. Token-Bindung wie yt-dlp (`pot/utils.py get_webpo_content_binding`): angemeldet =
+  **datasyncId** (`responseContext.mainAppWebResponseContext.datasyncId`, ganze Zeichenkette „x||“; deshalb erst
+  Player-Anfrage mit Video-ID-Token, dann Stream-Token), Experiment `html5_generate_content_po_token` = Video-ID,
+  abgemeldet = visitorData. `firstWorking` probiert Konto → Video → Besucher (Master + Stufe + erstes Stück), Fehler
+  mit HTTP-Codes je Token. Nutzer meldete mit 0.1.5 HTTP 403 (vorher fehlte die datasyncId beim ersten Video).
   Laut Nutzerberichten (yt-dlp #18181, #17456) liefern web_safari/web_embedded so 720p/1080p; **ohne Konto** (eigener Test)
   nur SABR bzw. web_embedded „nicht verfügbar“. Nutzer bestätigt: ③ spielt (angemeldet).
   **Sprachen im ③-HLS:** je Sprache ein eigener Variantensatz (eigene AUDIO-Gruppe) → AVPlayer nahm die erste
