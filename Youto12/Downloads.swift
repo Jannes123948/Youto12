@@ -44,6 +44,11 @@ final class Downloads {
         let muxed: URL?
         /// ③: master playlist of this quality (downloaded by iOS as an offline package)
         var hls: String? = nil
+        /// ③: YouTube's own address (master or sound list) and the bitrate of the quality, tried as well
+        var hlsDirect: URL? = nil
+        var hlsBitrate: Int = 0
+        /// ③ with several languages: our master first (it keeps the chosen language)
+        var hlsProxyFirst = false
         var isAudioOnly: Bool { return label == Downloads.audioLabel }
     }
     static let audioLabel = "Nur Ton"
@@ -267,15 +272,23 @@ final class Downloads {
                 }
                 var list: [Choice] = []
                 if client == Downloads.hlsClient, let m = d.master {
+                    let several = m.audioChoices.count > 1
                     for q in m.qualities {
                         let bw = m.variants.first { $0.label == q.label }?.bandwidth ?? 0
                         list.append(Choice(label: q.label, bytes: Int64(bw) * Int64(length) / 8, video: nil, audio: nil,
-                                           muxed: nil, hls: m.playlist(label: q.label)))
+                                           muxed: nil, hls: m.playlist(label: q.label), hlsDirect: d.hlsURL,
+                                           hlsBitrate: bw, hlsProxyFirst: several))
                     }
                     if let text = m.audioPlaylist() {
                         let bw = m.audioVariant?.bandwidth ?? 160_000
+                        // the sound list itself (a media playlist is a valid HLS asset too)
+                        let audios = m.header.filter { $0.hasPrefix("#EXT-X-MEDIA:") && HLSMaster.attribute($0, "TYPE") == "AUDIO" }
+                        let uri = (audios.first { HLSMaster.attribute($0, "DEFAULT") == "YES" } ?? audios.first)
+                            .flatMap { HLSMaster.attribute($0, "URI") }
+                        let direct = uri.flatMap { URL(string: $0, relativeTo: d.hlsURL)?.absoluteURL }
                         list.append(Choice(label: Downloads.audioLabel, bytes: Int64(bw) * Int64(length) / 8, video: nil,
-                                           audio: nil, muxed: nil, hls: text))
+                                           audio: nil, muxed: nil, hls: text, hlsDirect: direct, hlsBitrate: 0,
+                                           hlsProxyFirst: several))
                     }
                 } else if let a = audio {
                     for v in byLabel.values.sorted(by: { (min($0.width, $0.height), $0.bitrate) > (min($1.width, $1.height), $1.bitrate) }) {
@@ -417,24 +430,46 @@ final class Downloads {
         }
         // ③: iOS loads YouTube's HLS itself into an offline package
         if let master = choice.hls {
-            DispatchQueue.main.async {
-                HLSDownloads.shared.start(id: id, title: video.title, master: master, progress: { f in
-                    self.progress(id, f * 0.99, "\(Int(f * 100)) % geladen (③ Web-HLS)")
+            let finish: (URL) -> Void = { location in
+                // path below the app folder ("Library/…"): the folder's id changes with app updates
+                let path = location.path
+                guard let r = path.range(of: "/Library/") else {
+                    return done(.failure(APIError.message("Ablage unbekannt: " + path)))
+                }
+                let rel = String(path[path.index(after: r.lowerBound)...])
+                done(.success(DownloadItem(video: video, label: choice.label, file: "hls:" + rel,
+                                           bytes: Downloads.size(of: location), date: Date().timeIntervalSince1970)))
+            }
+            // two ways: YouTube's address directly, or our master (only this quality/language) via the local
+            // server. If the first fails, the second is tried; the reasons of both are shown.
+            typealias Way = (name: String, url: URL?, master: String?, options: [String: Any]?)
+            var direct: Way? = nil
+            if let u = choice.hlsDirect {
+                let opts: [String: Any]? = choice.hlsBitrate > 0
+                    ? [AVAssetDownloadTaskMinimumRequiredMediaBitrateKey: choice.hlsBitrate] : nil
+                direct = ("direkt", u, nil, opts)
+            }
+            let local: Way = ("lokale Liste", nil, master, nil)
+            let ways: [Way] = choice.hlsProxyFirst ? [local] + (direct.map { [$0] } ?? []) : (direct.map { [$0] } ?? []) + [local]
+            func attempt(_ i: Int, _ reasons: [String]) {
+                guard i < ways.count else {
+                    return done(.failure(APIError.message("③ Download: " + reasons.joined(separator: " / "))))
+                }
+                let w = ways[i]
+                if i > 0 { progress(id, 0, "Zweiter Versuch (\(w.name)) …") }
+                HLSDownloads.shared.start(id: id, title: video.title, url: w.url, master: w.master, options: w.options,
+                                          progress: { f in
+                    self.progress(id, f * 0.99, "\(Int(f * 100)) % geladen (③ Web-HLS, \(w.name))")
                 }, done: { r in
                     switch r {
-                    case .failure(let e): done(.failure(e))
-                    case .success(let location):
-                        // path below the app folder: the folder's id changes with app updates
-                        let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path
-                        var path = location.standardizedFileURL.path
-                        if path.hasPrefix("/private" + home) { path = String(path.dropFirst(8)) }
-                        guard path.hasPrefix(home) else { return done(.failure(APIError.message("Ablage unbekannt: " + path))) }
-                        let rel = String(path.dropFirst(home.count + 1))
-                        done(.success(DownloadItem(video: video, label: choice.label, file: "hls:" + rel,
-                                                   bytes: Downloads.size(of: location), date: Date().timeIntervalSince1970)))
+                    case .success(let location): finish(location)
+                    case .failure(let e):
+                        if self.isCancelled(id) { return done(.failure(e)) }
+                        attempt(i + 1, reasons + [w.name + ": " + e.localizedDescription])
                     }
                 })
             }
+            DispatchQueue.main.async { attempt(0, []) }
             return
         }
         // Android MP4: one file
@@ -705,8 +740,9 @@ final class HLSDownloads: NSObject, AVAssetDownloadDelegate {
     }()
 
     /// main thread
-    func start(id: String, title: String, master: String, progress: @escaping (Double) -> Void,
-               done: @escaping (Result<URL, Error>) -> Void) {
+    /// `url` = an HLS address to load as it is; otherwise `master` is served by the local server
+    func start(id: String, title: String, url direct: URL?, master: String?, options: [String: Any]?,
+               progress: @escaping (Double) -> Void, done: @escaping (Result<URL, Error>) -> Void) {
         if !cleaned {
             cleaned = true
             // tasks of an earlier app start nobody waits for any more
@@ -716,12 +752,18 @@ final class HLSDownloads: NSObject, AVAssetDownloadDelegate {
                 }
             }
         }
-        LocalProxy.shared.checkAlive()
-        guard let url = LocalProxy.shared.registerText(master, name: id + "-download.m3u8") else {
-            return done(.failure(APIError.message("Lokaler Server nicht bereit – bitte nochmal versuchen.")))
+        let url: URL
+        if let d = direct {
+            url = d
+        } else {
+            LocalProxy.shared.checkAlive()
+            guard let m = master, let u = LocalProxy.shared.registerText(m, name: id + "-download.m3u8") else {
+                return done(.failure(APIError.message("lokaler Server nicht bereit")))
+            }
+            url = u
         }
         guard let task = session.makeAssetDownloadTask(asset: AVURLAsset(url: url), assetTitle: title,
-                                                       assetArtworkData: nil, options: nil) else {
+                                                       assetArtworkData: nil, options: options) else {
             return done(.failure(APIError.message("iOS kann diesen Download nicht anlegen.")))
         }
         task.taskDescription = id
