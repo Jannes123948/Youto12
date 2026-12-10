@@ -241,7 +241,8 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
-- **0.2.9:** Nutzer: über ③ lädt kein Download (nur „⬇ Fehler“, Grund unbekannt). Jetzt: Fehler sofort als Meldung
+- **0.2.9:** **Downloads: Quellen als Kette** (`downloadSource`, `Step`): die gewählte Quelle zuerst, dann die übrigen (③ → VR → Pi → Android).
+  Grund: Der Nutzer hatte ③ gewählt, ③ lehnte jede Stufe ab (403), deshalb scheiterte jeder Download. Gründe stehen als Liste da, ③ gekürzt (`shortReason`). Nutzer: über ③ lädt kein Download (nur „⬇ Fehler“, Grund unbekannt). Jetzt: Fehler sofort als Meldung
   (`Downloads.fail`) und im Downloads-Tab. ③-Download probiert zwei Wege (`attempt`): YouTubes Master direkt (https,
   Qualität über `AVAssetDownloadTaskMinimumRequiredMediaBitrateKey`) und unseren Master über `LocalProxy` `/t/`.
   Bei mehreren Sprachen zuerst den lokalen Master. Ablage = Pfad ab „Library/“. Nur Ton über ③ = Standard-Tonspur

@@ -913,43 +913,9 @@ final class InnerTube {
     func downloadSource(_ id: String, done: @escaping (Result<(VideoDetails, String), Error>) -> Void) {
         let main: (Result<(VideoDetails, String), Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
-        let setting = Settings.downloadSource
-        // ③: YouTube's HLS (signed in) → AVAssetDownloadTask; Android-VR refuses many music videos
-        let po: (String, @escaping (String) -> Void) -> Void = { why, next in
-            guard Account.isLoggedIn else { return next(why + " / ③: nicht angemeldet") }
-            self.poTokenPlayer(id) { r in
-                switch r {
-                case .success(let d) where d.master != nil && d.master?.media.isEmpty == true:
-                    main(.success((d, Downloads.hlsClient)))
-                case .success:
-                    next(why + " / ③: kein HLS")
-                case .failure(let e):
-                    next(why + " / " + e.localizedDescription)
-                }
-            }
-        }
-        let server: (String, @escaping (String) -> Void) -> Void = { why, next in
-            guard !(Settings.serverURL ?? "").isEmpty else { return next(why + " / ④: kein Server eingetragen") }
-            self.serverPlayer(id) { r in
-                switch r {
-                case .success(let d) where !d.dash.isEmpty: main(.success((d, "SERVER")))
-                case .success: next(why + " / ④: keine Spuren")
-                case .failure(let e): next(why + " / ④: " + e.localizedDescription)
-                }
-            }
-        }
-        let mp4: (String) -> Void = { why in
-            // Android's streams stop after about one minute without PO token (tested 12/2026):
-            // only short videos load completely
-            self.playerAlternative(id, step: 2) { r in
-                switch r {
-                case .success(let d): main(.success((d, "ANDROID")))
-                case .failure(let e): main(.failure(APIError.message(why + " / Android: " + e.localizedDescription)))
-                }
-            }
-        }
-        let fail: (String) -> Void = { why in main(.failure(APIError.message(why))) }
-        let vr: (@escaping (String) -> Void) -> Void = { next in
+        /// a source: on success it calls `main` itself, otherwise `next` with the reason
+        typealias Step = (_ next: @escaping (String) -> Void) -> Void
+        let vr: Step = { next in
             self.post("player", self.androidVR, body) { r in
                 switch r {
                 case .success(let j):
@@ -961,16 +927,64 @@ final class InnerTube {
                 }
             }
         }
-        switch setting {
-        case .vr: vr(fail)
-        case .server: server("", fail)
-        case .potoken: po("", fail)
-        case .auto:
-            vr { why in
-                let afterServer: (String) -> Void = { why2 in po(why2) { why3 in mp4(why3) } }
-                if ServerCheck.reachable { server(why, afterServer) } else { afterServer(why) }
+        let server: Step = { next in
+            guard !(Settings.serverURL ?? "").isEmpty else { return next("④: kein Server eingetragen") }
+            self.serverPlayer(id) { r in
+                switch r {
+                case .success(let d) where !d.dash.isEmpty: main(.success((d, "SERVER")))
+                case .success: next("④: keine Spuren")
+                case .failure(let e): next(e.localizedDescription)
+                }
             }
         }
+        // ③: YouTube's HLS (signed in) → AVAssetDownloadTask; Android-VR refuses many music videos
+        let po: Step = { next in
+            guard Account.isLoggedIn else { return next("③: nicht angemeldet") }
+            self.poTokenPlayer(id) { r in
+                switch r {
+                case .success(let d) where d.master != nil && d.master?.media.isEmpty == true:
+                    main(.success((d, Downloads.hlsClient)))
+                case .success:
+                    next("③: kein HLS")
+                case .failure(let e):
+                    next(InnerTube.shortReason(e.localizedDescription))
+                }
+            }
+        }
+        // Android's streams stop after about one minute without PO token (tested 12/2026):
+        // only short videos load completely
+        let mp4: Step = { next in
+            self.playerAlternative(id, step: 2) { r in
+                switch r {
+                case .success(let d): main(.success((d, "ANDROID")))
+                case .failure(let e): next("Android: " + e.localizedDescription)
+                }
+            }
+        }
+        // the chosen source first, then the others (user 12/2026: "③" chosen → every download failed)
+        let pi: [Step] = ServerCheck.reachable ? [server] : []
+        let steps: [Step]
+        switch Settings.downloadSource {
+        case .auto: steps = [vr] + pi + [po, mp4]
+        case .vr: steps = [vr] + pi + [po, mp4]
+        case .server: steps = [server, vr, po, mp4]
+        case .potoken: steps = [po, vr] + pi + [mp4]
+        }
+        func run(_ rest: ArraySlice<Step>, _ reasons: [String]) {
+            guard let step = rest.first else {
+                return main(.failure(APIError.message(reasons.map { "• " + $0 }.joined(separator: "\n"))))
+            }
+            step { why in run(rest.dropFirst(), reasons + [why]) }
+        }
+        run(steps[...], [])
+    }
+
+    /// ③'s long check report ("ohne: 360p Stück HTTP 403, 480p …; Konto: …") in one line
+    static func shortReason(_ text: String) -> String {
+        guard text.count > 160 else { return text }
+        let codes = ["403", "404", "410", "429", "500"].filter { text.contains("HTTP " + $0) }
+        let head = text.components(separatedBy: " – ").first ?? String(text.prefix(60))
+        return head + (codes.isEmpty ? "" : " (alle Stufen HTTP " + codes.joined(separator: "/") + ", mit und ohne Token)")
     }
 
     /// Fresh stream URLs (itag → URL) of one client, for the local proxy when YouTube refuses a segment.
