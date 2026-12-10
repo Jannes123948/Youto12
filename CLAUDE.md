@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (aktuell, Shorts vorgepuffert, frischer Feed, ③ schneller), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (aktuell, Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -241,6 +241,19 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.2.4**: **Downloads** (`Downloads.swift`, Tab `DownloadsViewController`): Quelle `InnerTube.downloadSource`
+  (Android-VR-DASH → Pi → Android-MP4 itag 18), `choices` mit Größe aus `clen` (sonst Bitrate × Länge),
+  4-MB-Range-Stücke (403 → `streamURLs` desselben Clients), Zusammensetzen per `AVAssetExportSession` Passthrough
+  → Documents/Downloads (Info.plist: `UIFileSharingEnabled`), `InnerTube.player` spielt vorhandene Datei
+  (`VideoDetails.offlineLabel`). Suche: `SuggestionCell`, YouTube-Vorschläge `suggestqueries-clients6…client=youtube&oe=utf-8`
+  (JSONP), Suchverlauf/„Zuletzt angesehen“ löschbar. ③: Löser übersetzt das vorverarbeitete Player-Skript nur noch
+  einmal (`Decipher.compileIfNeeded`, vorher `Function(...)` je Aufruf = Sekunden), Player-Anfrage zuerst ohne
+  Player-Token (`poTokenAttempt`), Zeiten in `sourceName`, Prüfung von Start-/gemerkter Stufe + Ton-Liste
+  (`checkMediaList`), 403 beim Abspielen → `InnerTube.poTokenRefused` (Stufe 1 Player-Token, 2 Stream-Token zuerst).
+  `videoDetails(playerReady:)` startet ohne auf `next` zu warten. Sprache: `appliesMediaSelectionCriteriaAutomatically
+  = false` + `AudioTracks.applyPreference`; Wahl im Video = `AudioTracks.setOverride` (nur dieses Video, auch im
+  ⋮-Menü). Hänger-Wächter `PlayerManager.checkStuck` (6 s ohne Fortschritt → Item neu, max. 4×). Abos:
+  `InnerTube.feeds` (max. 6 parallel, Wiederholung, Kanalseite + `Fmt.secondsAgo`), `syncFromYouTube` (alle 6 h).
 - **0.2.3**: Shorts: die nächsten 2 bekommen einen eigenen pausierten AVPlayer (`ShortsViewController.ready`,
   `makeReady`, puffert ≤ 10 s, Zelle zeigt schon das erste Bild); beim Wischen wird `player` getauscht
   (`observePlayer`). Proxy räumt nach zuletzt benutzten Videos auf (`recent`, vorher blieb bei > 400 Spuren nur das
