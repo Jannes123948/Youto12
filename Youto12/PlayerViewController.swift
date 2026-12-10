@@ -78,15 +78,20 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         view.backgroundColor = Theme.bg
         view.clipsToBounds = true
 
-        // Bar above the video: ⌄ (shrink) and ⚙ (quality, speed, subtitles)
+        // Black area under the status bar; ⌄ (shrink) and ⚙ sit in the video like the controls in full screen
         topStrip.backgroundColor = .black
         Icons.set(collapseButton, Icons.chevronDown)
         collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
         Icons.set(gearButton, Icons.settings)
         gearButton.addTarget(self, action: #selector(gearTapped), for: .touchUpInside)
-        topStrip.addSubview(collapseButton)
-        topStrip.addSubview(gearButton)
+        for b in [collapseButton, gearButton] {
+            b.tintColor = .white
+            b.imageEdgeInsets = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+            b.backgroundColor = UIColor(white: 0, alpha: 0.45)
+            b.layer.cornerRadius = 22
+        }
         topStrip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(stripPanned(_:))))
+        collapseButton.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(stripPanned(_:))))
         view.addSubview(topStrip)
 
         // Video
@@ -131,6 +136,15 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         videoTap = UITapGestureRecognizer(target: self, action: #selector(expandTapped))
         videoTap.isEnabled = false
         videoBox.addGestureRecognizer(videoTap)
+        videoBox.addSubview(collapseButton)
+        videoBox.addSubview(gearButton)
+        // a tap shows/hides AVKit's controls; ⌄ and ⚙ follow them
+        let inlineTap = UITapGestureRecognizer(target: self, action: #selector(inlineTapped))
+        inlineTap.cancelsTouchesInView = false
+        inlineTap.delegate = self
+        videoBox.addGestureRecognizer(inlineTap)
+        self.inlineTap = inlineTap
+        setInlineControls(visible: true)
         let swipeDown = UISwipeGestureRecognizer(target: self, action: #selector(collapseTapped))
         swipeDown.direction = .down
         swipeDown.cancelsTouchesInView = false
@@ -213,6 +227,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         let safe = view.safeAreaInsets
         if isMini {
             topStrip.isHidden = true
+            collapseButton.isHidden = true
+            gearButton.isHidden = true
             table.isHidden = true
             miniBar.isHidden = false
             miniProgress.isHidden = false
@@ -234,12 +250,16 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             miniProgress.isHidden = true
             view.backgroundColor = Theme.bg
             miniBlur.isHidden = true
-            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: safe.top + stripHeight)
-            collapseButton.frame = CGRect(x: 4 + safe.left, y: safe.top, width: 48, height: stripHeight)
-            gearButton.frame = CGRect(x: w - 52 - safe.right, y: safe.top, width: 48, height: stripHeight)
+            collapseButton.isHidden = false
+            gearButton.isHidden = false
+            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: safe.top)
             let available = h - topStrip.frame.maxY - 120
             let vh = min((w * 9 / 16).rounded(), max(available, 160))
             videoBox.frame = CGRect(x: 0, y: topStrip.frame.maxY, width: w, height: vh)
+            // below AVKit's top row (full screen / picture in picture / volume), at the sides of ▶
+            let by = min(50, max(4, vh / 2 - 60))
+            collapseButton.frame = CGRect(x: 8 + safe.left, y: by, width: 44, height: 44)
+            gearButton.frame = CGRect(x: w - 52 - safe.right, y: by, width: 44, height: 44)
             table.frame = CGRect(x: 0, y: videoBox.frame.maxY, width: w, height: h - videoBox.frame.maxY)
         }
     }
@@ -337,6 +357,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func loadDetails() {
+        if isViewLoaded && inlineTap != nil { setInlineControls(visible: true) }
         generation += 1
         let gen = generation
         details = nil
@@ -470,6 +491,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             parkedWeb = nil
             webPlayer = w
             videoBox.bringSubviewToFront(w)
+            keepControlsOnTop()
         } else {
             w = WebPlayerView(frame: videoBox.bounds)
             w.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -478,6 +500,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             w.onDirectSource = { [weak self] u, t, dur in self?.handOffToNative(u, at: t, duration: dur) }
             videoBox.addSubview(w)
             webPlayer = w
+            keepControlsOnTop()
         }
         w.isUserInteractionEnabled = !isMini
         // YouTube's player only fetches the stream (muted, invisible); the iOS player shows it.
@@ -655,7 +678,40 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        return touch.view !== fullscreenGear
+        return touch.view !== fullscreenGear && touch.view !== collapseButton && touch.view !== gearButton
+    }
+
+    // MARK: ⌄ and ⚙ in the video (not full screen)
+
+    private var inlineTap: UITapGestureRecognizer?
+    private var inlineHide: DispatchWorkItem?
+
+    @objc private func inlineTapped() {
+        guard !isMini else { return }
+        setInlineControls(visible: collapseButton.alpha < 0.5)
+    }
+
+    /// Like AVKit's controls: hidden 3.5 s after showing while the video plays, stay while paused
+    private func setInlineControls(visible: Bool) {
+        inlineHide?.cancel()
+        UIView.animate(withDuration: 0.2) {
+            self.collapseButton.alpha = visible ? 1 : 0
+            self.gearButton.alpha = visible ? 1 : 0
+        }
+        guard visible else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            // the visible web player (Weg ①) has its own controls: keep ⌄/⚙ there
+            let webVisible = (self.webPlayer?.alpha ?? 0) > 0.5
+            self.setInlineControls(visible: !(self.isPlaying && !webVisible))
+        }
+        inlineHide = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: w)
+    }
+
+    private func keepControlsOnTop() {
+        videoBox.bringSubviewToFront(collapseButton)
+        videoBox.bringSubviewToFront(gearButton)
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer,
