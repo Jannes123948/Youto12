@@ -348,6 +348,23 @@ enum AudioTracks {
         return overrides[id] ?? preference
     }
 
+    /// The language chosen for this one video, nil = as in the settings
+    static func override(for videoId: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return overrides[videoId]
+    }
+
+    static func clearOverride(for videoId: String) {
+        lock.lock()
+        overrides[videoId] = nil
+        overrideOrder.removeAll { $0 == videoId }
+        let o = overrides, order = overrideOrder
+        lock.unlock()
+        UserDefaults.standard.set(o, forKey: "audioOverrides")
+        UserDefaults.standard.set(order, forKey: "audioOverrideOrder")
+    }
+
     static func setOverride(_ code: String, for videoId: String) {
         lock.lock()
         overrides[videoId] = code

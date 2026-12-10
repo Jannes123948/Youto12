@@ -5,7 +5,7 @@ srcs = ["AppDelegate", "Settings", "Theme", "Icons", "Models", "InnerTube", "HLS
         "PlayerManager", "Cells", "VideoListViewController", "HomeViewController", "SearchViewController",
         "SubscriptionsViewController", "LibraryViewController", "ChannelViewController", "PlayerViewController",
         "SettingsViewController", "ShortsViewController", "Account", "Sheets", "Feed", "VideoInfoCell", "Proxy",
-        "WebPlayerView", "WebPlayerPage", "Decipher", "BotGuard", "AltSources", "Downloads"]
+        "WebPlayerView", "WebPlayerPage", "Decipher", "BotGuard", "AltSources", "Downloads", "DownloadsViewController"]
 
 
 def fid(n): return "A1F0000000000000000%05d" % n
@@ -126,7 +126,7 @@ o.append(conf(C_PR, "Release", common + [("DEBUG_INFORMATION_FORMAT", '"dwarf-wi
                                          ("SWIFT_COMPILATION_MODE", "wholemodule"), ("SWIFT_OPTIMIZATION_LEVEL", '"-O"'),
                                          ("VALIDATE_PRODUCT", "YES")]))
 tgt = [("ASSETCATALOG_COMPILER_APPICON_NAME", "AppIcon"), ("CODE_SIGN_STYLE", "Automatic"),
-       ("CURRENT_PROJECT_VERSION", "23"), ("INFOPLIST_FILE", "Youto12/Info.plist"),
+       ("CURRENT_PROJECT_VERSION", "24"), ("INFOPLIST_FILE", "Youto12/Info.plist"),
        ("IPHONEOS_DEPLOYMENT_TARGET", "12.0"), ("LD_RUNPATH_SEARCH_PATHS", '"$(inherited) @executable_path/Frameworks"'),
        ("MARKETING_VERSION", "0.2.4"), ("PRODUCT_BUNDLE_IDENTIFIER", "com.youto12.app"),
        ("PRODUCT_NAME", '"$(TARGET_NAME)"'), ("SWIFT_VERSION", "5.0"), ("TARGETED_DEVICE_FAMILY", '"1,2"')]

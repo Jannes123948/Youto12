@@ -47,8 +47,29 @@ extension UIViewController {
             })
         }
         entries.append(MenuEntry(Downloads.shared.buttonText(v.videoId).replacingOccurrences(of: "⬇ ", with: ""), icon: "⬇") { [weak self] in
-            // after the sheet has closed
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.showDownloadMenu(v) }
+            self?.showDownloadMenu(v)
+        })
+        if let id = v.authorId {
+            let subscribed = Store.shared.isSubscribed(id)
+            entries.append(MenuEntry(subscribed ? "Kanal deabonnieren" : "Kanal abonnieren", icon: "👤") {
+                if subscribed {
+                    Store.shared.removeSubscription(id)
+                } else {
+                    Store.shared.toggleSubscription(ChannelRef(authorId: id, author: v.author ?? "", thumbnail: v.authorThumb))
+                }
+            })
+        }
+        // language only for this video (otherwise as in the settings)
+        let own = AudioTracks.override(for: v.videoId)
+        let current = own.flatMap { c in Settings.audioLanguages.first { $0.0 == c }?.1 } ?? "wie Einstellungen"
+        entries.append(MenuEntry.sub("Sprache", icon: "🔊", detail: current) {
+            var list = [MenuEntry("Wie in den Einstellungen (\(Settings.audioLanguageTitle))", checked: own == nil) {
+                AudioTracks.clearOverride(for: v.videoId)
+            }]
+            for (code, name) in Settings.audioLanguages where code != "auto" {
+                list.append(MenuEntry(name, checked: own == code) { AudioTracks.setOverride(code, for: v.videoId) })
+            }
+            return ("Sprache für dieses Video", list)
         })
         entries.append(MenuEntry("Teilen", icon: "↗︎") { [weak self] in
             guard let self = self, let url = v.shareURL else { return }

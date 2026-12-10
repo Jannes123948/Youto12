@@ -18,7 +18,7 @@ struct StreamOption {
 enum Streams {
     static func options(for d: VideoDetails) -> [StreamOption] {
         if let l = d.offlineLabel, let u = d.muxedURL {
-            return [StreamOption(label: l + " (offline)", kind: .url(u), height: 1, audioOnly: l == Downloads.Quality.audio.rawValue)]
+            return [StreamOption(label: l + " (offline)", kind: .url(u), height: 1, audioOnly: l == Downloads.audioLabel)]
         }
         var out: [StreamOption] = []
         let live = d.video.liveNow == true

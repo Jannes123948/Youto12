@@ -25,23 +25,22 @@ struct DownloadItem: Codable {
 final class Downloads {
     static let shared = Downloads()
 
-    enum Quality: String {
-        case p1080 = "1080p", p720 = "720p", p480 = "480p", p360 = "360p", audio = "Nur Ton"
-        var maxHeight: Int {
-            switch self {
-            case .p1080: return 1080
-            case .p720: return 720
-            case .p480: return 480
-            case .p360: return 360
-            case .audio: return 0
-            }
-        }
-        static let all: [Quality] = [.p1080, .p720, .p480, .p360, .audio]
+    /// One offered download: a quality of this video with its (approximate) size
+    struct Choice {
+        let label: String
+        let bytes: Int64
+        let video: DashFormat?
+        let audio: DashFormat?
+        let muxed: URL?
+        var isAudioOnly: Bool { return video == nil && muxed == nil }
     }
+    static let audioLabel = "Nur Ton"
 
     struct Active {
         let video: Video
-        let quality: Quality
+        let label: String
+        /// starts the same download again (after an error)
+        let retry: () -> Void
         var fraction: Double
         var status: String
         var failed: Bool
@@ -136,11 +135,55 @@ final class Downloads {
 
     // MARK: Start
 
-    func start(_ video: Video, quality: Quality) {
+    /// The qualities this video can be downloaded in, with sizes (main thread).
+    func choices(for video: Video, done: @escaping (Result<(VideoDetails, String, [Choice]), Error>) -> Void) {
+        InnerTube.shared.downloadSource(video.videoId) { r in
+            switch r {
+            case .failure(let e):
+                done(.failure(e))
+            case .success(let (d, client)):
+                let length = d.video.lengthSeconds ?? video.lengthSeconds ?? 0
+                func size(_ f: DashFormat?) -> Int64 {
+                    guard let f = f else { return 0 }
+                    if let c = Downloads.clen(f.url) { return c }
+                    return Int64(f.bitrate) * Int64(length) / 8
+                }
+                let audio = AudioTracks.pick(d.dash.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }, videoId: video.videoId).first
+                var byLabel: [String: DashFormat] = [:]
+                for v in d.dash where !v.isAudio && v.codecs.hasPrefix("avc1") {
+                    if let old = byLabel[v.label], old.bitrate >= v.bitrate { continue }
+                    byLabel[v.label] = v
+                }
+                var list: [Choice] = []
+                if let a = audio {
+                    for v in byLabel.values.sorted(by: { (min($0.width, $0.height), $0.bitrate) > (min($1.width, $1.height), $1.bitrate) }) {
+                        list.append(Choice(label: v.label, bytes: size(v) + size(a), video: v, audio: a, muxed: nil))
+                    }
+                    list.append(Choice(label: Downloads.audioLabel, bytes: size(a), video: nil, audio: a, muxed: nil))
+                } else if let u = d.muxedURL {
+                    let bytes = Downloads.clen(u) ?? Int64(length) * 600_000 / 8
+                    list.append(Choice(label: "360p", bytes: bytes, video: nil, audio: nil, muxed: u))
+                }
+                if list.isEmpty { return done(.failure(APIError.message("Keine ladbaren Spuren gefunden."))) }
+                done(.success((d, client, list)))
+            }
+        }
+    }
+
+    /// File size from the `clen` parameter of a stream address
+    static func clen(_ u: URL) -> Int64? {
+        guard let v = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "clen" })?.value,
+              let n = Int64(v), n > 0 else { return nil }
+        return n
+    }
+
+    func start(_ video: Video, _ d: VideoDetails, client: String, choice: Choice) {
         let id = video.videoId
         guard active[id] == nil || active[id]?.failed == true else { return }
         setCancelled(id, false)
-        active[id] = Active(video: video, quality: quality, fraction: 0, status: "Suche Quelle …", failed: false)
+        active[id] = Active(video: video, label: choice.label, retry: { [weak self] in
+            self?.start(video, d, client: client, choice: choice)
+        }, fraction: 0, status: "Startet …", failed: false)
         changed()
         // a little more time when the app goes to the background meanwhile
         var task = UIBackgroundTaskIdentifier.invalid
@@ -148,32 +191,20 @@ final class Downloads {
             UIApplication.shared.endBackgroundTask(task)
             task = .invalid
         }
-        let end = {
-            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
-            task = .invalid
-        }
-        InnerTube.shared.downloadSource(id) { [weak self] r in
-            guard let self = self, !self.isCancelled(id) else { return end() }
-            switch r {
-            case .failure(let e):
-                self.fail(id, e.localizedDescription)
-                end()
-            case .success(let (d, client)):
-                self.run(video, d, client: client, quality: quality) { result in
-                    DispatchQueue.main.async {
-                        switch result {
-                        case .success(let item):
-                            self.active[id] = nil
-                            self.items.removeAll { $0.video.videoId == id }
-                            self.items.insert(item, at: 0)
-                            self.save()
-                            self.changed()
-                        case .failure(let e):
-                            if !self.isCancelled(id) { self.fail(id, e.localizedDescription) }
-                        }
-                        end()
-                    }
+        run(video, choice, client: client) { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let item):
+                    self.active[id] = nil
+                    self.items.removeAll { $0.video.videoId == id }
+                    self.items.insert(item, at: 0)
+                    self.save()
+                    self.changed()
+                case .failure(let e):
+                    if !self.isCancelled(id) { self.fail(id, e.localizedDescription) }
                 }
+                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+                task = .invalid
             }
         }
     }
@@ -195,34 +226,28 @@ final class Downloads {
 
     // MARK: Loading
 
-    private func run(_ video: Video, _ d: VideoDetails, client: String, quality: Quality,
+    private func run(_ video: Video, _ choice: Choice, client: String,
                      done: @escaping (Result<DownloadItem, Error>) -> Void) {
         let id = video.videoId
         let name = Downloads.fileName(video.title, id)
-        let audios = d.dash.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }
-        let audioTrack = AudioTracks.pick(audios, videoId: id).first
-        let videos = d.dash.filter { !$0.isAudio && $0.codecs.hasPrefix("avc1") }
-            .sorted { ($0.height, $0.bitrate) > ($1.height, $1.bitrate) }
-        let videoTrack = quality == .audio ? nil
-            : (videos.first { min($0.width, $0.height) <= quality.maxHeight } ?? videos.last)
-        let made: (URL, String) -> DownloadItem = { target, label in
+        let made: (URL) -> DownloadItem = { target in
             let size = (try? FileManager.default.attributesOfItem(atPath: target.path))?[.size] as? Int64 ?? 0
-            return DownloadItem(video: video, label: label, file: target.lastPathComponent, bytes: size,
+            return DownloadItem(video: video, label: choice.label, file: target.lastPathComponent, bytes: size,
                                 date: Date().timeIntervalSince1970)
         }
-
-        // no separate tracks (Android MP4): one file
-        guard let a = audioTrack, quality == .audio || videoTrack != nil else {
-            guard let u = d.muxedURL else { return done(.failure(APIError.message("Keine ladbaren Spuren gefunden."))) }
+        // Android MP4: one file
+        if let u = choice.muxed {
             let target = Downloads.folder.appendingPathComponent(name + ".mp4")
             load(id, url: u, key: nil, client: client, to: target, share: (0, 1)) { r in
                 switch r {
                 case .failure(let e): done(.failure(e))
-                case .success: done(.success(made(target, "360p")))
+                case .success: done(.success(made(target)))
                 }
             }
             return
         }
+        guard let a = choice.audio else { return done(.failure(APIError.message("Keine Tonspur."))) }
+        let videoTrack = choice.video
         let tmpAudio = Downloads.temp.appendingPathComponent(id + "-a.m4a")
         let total = Double((videoTrack?.bitrate ?? 0) + a.bitrate)
         let audioShare = total > 0 ? Double(a.bitrate) / total : 0.5
@@ -233,8 +258,7 @@ final class Downloads {
                 try? FileManager.default.removeItem(at: tmpAudio)
                 if let v = tmpVideo { try? FileManager.default.removeItem(at: v) }
                 if let e = err { return done(.failure(e)) }
-                let label = tmpVideo == nil ? Quality.audio.rawValue : (videoTrack?.label ?? quality.rawValue)
-                done(.success(made(target, label)))
+                done(.success(made(target)))
             }
         }
         load(id, url: a.url, key: a.trackKey, client: client, to: tmpAudio, share: (0, audioShare)) { r in
@@ -374,13 +398,13 @@ final class Downloads {
 }
 
 extension UIViewController {
-    /// ⬇ below a video or in the ⋮ menu: choose the quality, or cancel / delete
+    /// ⬇ below a video or in the ⋮ menu: choose the quality (with size), or cancel / delete
     func showDownloadMenu(_ v: Video) {
         let dl = Downloads.shared
-        var entries: [MenuEntry] = []
         if let a = dl.active[v.videoId] {
+            var entries: [MenuEntry] = []
             if a.failed {
-                entries.append(MenuEntry("Erneut versuchen (\(a.quality.rawValue))", icon: "⬇") { dl.start(v, quality: a.quality) })
+                entries.append(MenuEntry("Erneut versuchen (\(a.label))", icon: "⬇") { a.retry() })
             }
             entries.append(MenuEntry("Download abbrechen", icon: "✕") { dl.cancel(v.videoId) })
             presentMenu(entries, title: a.failed ? "Fehler: " + a.status : "Lädt: " + a.status)
@@ -390,17 +414,31 @@ extension UIViewController {
             var e = MenuEntry("Download löschen (\(item.label), \(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)))",
                               icon: "✕") { dl.remove(v.videoId) }
             e.destructive = true
-            entries.append(e)
-            presentMenu(entries, title: "Heruntergeladen – spielt auch ohne Internet")
+            presentMenu([e], title: "Heruntergeladen – spielt auch ohne Internet")
             return
         }
-        let remembered = UserDefaults.standard.string(forKey: "downloadQuality")
-        for q in Downloads.Quality.all {
-            entries.append(MenuEntry(q.rawValue, icon: "⬇", checked: q.rawValue == remembered) {
-                UserDefaults.standard.set(q.rawValue, forKey: "downloadQuality")
-                dl.start(v, quality: q)
-            })
+        let wait = UIAlertController(title: "Suche Qualitäten …", message: nil, preferredStyle: .alert)
+        present(wait, animated: true, completion: nil)
+        dl.choices(for: v) { [weak self] r in
+            wait.dismiss(animated: true) {
+                guard let self = self else { return }
+                switch r {
+                case .failure(let e):
+                    let a = UIAlertController(title: "Download nicht möglich", message: e.localizedDescription, preferredStyle: .alert)
+                    a.addAction(UIAlertAction(title: "OK", style: .default, handler: nil))
+                    self.present(a, animated: true, completion: nil)
+                case .success(let (d, client, list)):
+                    let remembered = UserDefaults.standard.string(forKey: "downloadQuality")
+                    let entries = list.map { c in
+                        MenuEntry(c.label, icon: "⬇", detail: "ca. " + ByteCountFormatter.string(fromByteCount: c.bytes, countStyle: .file),
+                                  checked: c.label == remembered) {
+                            UserDefaults.standard.set(c.label, forKey: "downloadQuality")
+                            dl.start(v, d, client: client, choice: c)
+                        }
+                    }
+                    self.presentMenu(entries, title: "Herunterladen – Auflösung wählen")
+                }
+            }
         }
-        presentMenu(entries, title: "Herunterladen (Qualität)")
     }
 }

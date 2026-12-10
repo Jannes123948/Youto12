@@ -95,6 +95,7 @@ final class MainTabBarController: UITabBarController {
             nav(HomeViewController(), "Start", Icons.home),
             nav(ShortsViewController(), "Shorts", Icons.shorts),
             nav(SubscriptionsViewController(), "Abos", Icons.subscriptions),
+            nav(DownloadsViewController(), "Downloads", Icons.download),
             nav(LibraryViewController(), "Mediathek", Icons.library)
         ]
     }
