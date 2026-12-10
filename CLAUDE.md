@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), `v0.2.5` (⋮ überall rechts, Download-Symbol oben), `v0.2.6` (Download-Quelle/③-Downloads, Warteschlange, Wiederholen), `v0.2.7` (⌄ über dem Video, Start-Tab rot, Shorts-Ton immer), `v0.2.8` (③ lässt abgelehnte Stufen weg), `v0.2.9` (aktuell, Download-Quellen als Kette, Fehler sichtbar, Nur Ton über ③), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), `v0.2.5` (⋮ überall rechts, Download-Symbol oben), `v0.2.6` (Download-Quelle/③-Downloads, Warteschlange, Wiederholen), `v0.2.7` (⌄ über dem Video, Start-Tab rot, Shorts-Ton immer), `v0.2.8` (③ lässt abgelehnte Stufen weg), `v0.2.9` (Download-Quellen als Kette, Fehler sichtbar, Nur Ton über ③), `v0.3.0` (aktuell, Shorts-Downloads, Ordner Videos/Shorts, Startseite offline), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -241,6 +241,15 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.3.0:** **Downloads:** Automatisch = ③ zuerst (Nutzer: geht am besten), dann VR → Pi → Android; Shorts ≤ 55 s
+  zusätzlich über die Android-DASH-Spuren (`downloadSource(short:length:)`). Shorts-Player hat ⬇ (`ShortCell.onDownload`,
+  grün = vorhanden), spielt Heruntergeladenes zuerst (`fetch`). Downloads-Tab = laufende + Ordner „Videos“/„Shorts“
+  (`DownloadFolderViewController`, Shorts-Ordner nur wenn vorhanden; Einteilung über `video.isShort`). Vorschaubilder
+  werden mitgespeichert (`Downloads.thumbFolder`, `ImageLoader` liest sie zuerst). **Offline-Startseite:** `NetState`
+  (NWPathMonitor) oder Netzwerkfehler → heruntergeladene Videos als Kacheln, darunter Shorts-Reihe (`shelfBelow`).
+  Heruntergeladene Videos: Datei startet sofort, Online-Stufen kommen in ⚙ → Qualität dazu (`PlayerManager.addOnline`,
+  `VideoDetails.offlineURL`), jedes Video auch „Nur Ton (offline)“. Einstellung „③: Qualitätsstufen prüfen“ (`Settings.poCheck`,
+  aus = sofort starten).
 - **0.2.9:** **Downloads: Quellen als Kette** (`downloadSource`, `Step`): die gewählte Quelle zuerst, dann die übrigen (③ → VR → Pi → Android).
   Grund: Der Nutzer hatte ③ gewählt, ③ lehnte jede Stufe ab (403), deshalb scheiterte jeder Download. Gründe stehen als Liste da, ③ gekürzt (`shortReason`). Nutzer: über ③ lädt kein Download (nur „⬇ Fehler“, Grund unbekannt). Jetzt: Fehler sofort als Meldung
   (`Downloads.fail`) und im Downloads-Tab. ③-Download probiert zwei Wege (`attempt`): YouTubes Master direkt (https,
