@@ -794,9 +794,13 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             let code = o.extendedLanguageTag ?? o.locale?.languageCode ?? "?"
             return cell.setAudio((code.components(separatedBy: "-").first ?? code).uppercased())
         }
-        if own == "original" { return cell.setAudio("ORIG") }
-        if let c = own { return cell.setAudio(c.uppercased()) }
-        cell.setAudio("AUTO")
+        cell.setAudio(ShortsViewController.choiceLabel(own))
+    }
+
+    /// Button text before the Short plays (or when it has only one track): what is chosen for it
+    static func choiceLabel(_ own: String?) -> String {
+        guard let c = own else { return "AUTO" }
+        return c == "original" ? "ORIG" : c.uppercased()
     }
 
     private func chooseAudio() {
@@ -877,6 +881,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ShortCell.reuse, for: indexPath) as! ShortCell
         let v = items[indexPath.item]
         cell.configure(v, favorite: Store.shared.isFavorite(v.videoId))
+        cell.setAudio(ShortsViewController.choiceLabel(AudioTracks.override(for: v.videoId)))
         if indexPath.item == current && player.currentItem != nil {
             cell.playerLayer.player = player
         } else if let r = ready.first(where: { ShortsViewController.videoId(ofKey: $0.key) == v.videoId })?.value {
