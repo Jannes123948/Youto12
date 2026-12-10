@@ -17,6 +17,22 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 - Commit-Nachrichten über Datei (`git commit -F`), weil PowerShell 5.1 Anführungszeichen zerlegt.
 - Größere Python-Patches als Datei im Scratchpad ablegen und ausführen (Heredocs mit „“-Zeichen brachen in Bash ab).
 
+## Stand 10.12.2026 (abends) – hier morgen weitermachen
+
+- **Aktuell: `v0.3.0`** veröffentlicht, Build grün, auf dem Gerät **ungetestet**. Arbeitsbaum sauber, alles auf `main`.
+- Vom Nutzer bestätigt: ③ spielt (angemeldet), Downloads gehen seit 0.2.9 auch bei Musikvideos.
+- **Zuerst Rückmeldung zu 0.3.0 holen** (bei Fehlern Foto von ⚙ → „Stream-Infos“ bzw. der Download-Fehlermeldung):
+  1. Shorts-Download (⬇ im Shorts-Player, ⋮ an Shorts-Kacheln) – über ③ zuerst, Shorts ≤ 55 s auch Android-DASH.
+  2. Downloads-Tab: Ordner „Videos“/„Shorts“ (Shorts-Ordner nur, wenn Shorts da sind).
+  3. Startseite ohne Internet (Flugmodus): Downloads als Kacheln + Shorts-Reihe darunter, Vorschaubilder offline.
+  4. Heruntergeladenes Video online: ⚙ → Qualität zeigt „<Stufe> (offline)“ + Online-Stufen + „Nur Ton (offline)“.
+  5. Schalter „③: Qualitätsstufen prüfen“ aus → ③ startet schneller? (Nutzer fand ③ langsam.)
+- **Bekannt/offen:** Downloads vor 0.3.0 landen alle im Ordner „Videos“ (auch Shorts) und haben offline kein Vorschaubild;
+  Shorts > 55 s nur über ③/Pi; ③ lehnt bei manchen Videos alle Stufen mit 403 ab (dann greift die Download-Kette).
+- **GitHub Actions:** privates Repo, macOS-Minuten zählen 10×. Am 10.12. war das Limit erreicht, der Nutzer hat es erhöht.
+  Nicht unnötig bauen: nur Doku → Commit mit `[skip ci]`; überholte Builds abbrechen (`gh run cancel`). Mac-Runner
+  stehen manchmal lange in der Warteschlange („capacity constraints“).
+
 ## Wünsche des Nutzers (Stand 0.0.5)
 
 - Aussehen **wie eine typische Video-App** (Feed mit großen Kacheln, Chips, Mini-Player, Video-Seite mit Knopfreihe,
