@@ -28,6 +28,7 @@ extension UIViewController {
         var items = navigationItem.rightBarButtonItems ?? []
         items.insert(search, at: 0)
         navigationItem.rightBarButtonItems = items
+        installDownloadIndicator()
     }
 
     @objc func openSearchTapped() {
