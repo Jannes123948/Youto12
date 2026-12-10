@@ -81,6 +81,8 @@ struct VideoDetails {
     var sourceName = ""
     /// Played from a download (file in `muxedURL`): its quality, e.g. "720p"
     var offlineLabel: String?
+    /// the downloaded file (or offline package of ③)
+    var offlineURL: URL?
 
     init(video: Video) {
         self.video = video

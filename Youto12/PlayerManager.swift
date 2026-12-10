@@ -17,15 +17,17 @@ struct StreamOption {
 
 enum Streams {
     static func options(for d: VideoDetails) -> [StreamOption] {
-        if let l = d.offlineLabel, let u = d.muxedURL {
-            if l == Downloads.audioLabel {
-                return [StreamOption(label: l + " (offline)", kind: .url(u), height: 1, audioOnly: true)]
-            }
-            // a downloaded video can also be played as sound only (cover picture, e.g. for music)
-            return [StreamOption(label: l + " (offline)", kind: .url(u), height: 1, audioOnly: false),
-                    StreamOption(label: "Nur Ton (offline)", kind: .url(u), height: 0, audioOnly: true)]
-        }
+        // downloaded: the file first (also as sound only), then the online qualities when they are there
         var out: [StreamOption] = []
+        if let l = d.offlineLabel, let u = d.offlineURL {
+            if l == Downloads.audioLabel {
+                out.append(StreamOption(label: l + " (offline)", kind: .url(u), height: 1, audioOnly: true))
+            } else {
+                // a downloaded video can also be played as sound only (cover picture, e.g. for music)
+                out.append(StreamOption(label: l + " (offline)", kind: .url(u), height: 1, audioOnly: false))
+                out.append(StreamOption(label: "Nur Ton (offline)", kind: .url(u), height: 0, audioOnly: true))
+            }
+        }
         let live = d.video.liveNow == true
         if let m = d.master {
             out.append(StreamOption(label: live ? "Live (Auto)" : "Auto", kind: .hls(nil), height: 100_000, audioOnly: false))
@@ -189,6 +191,21 @@ final class PlayerManager: NSObject {
         } catch {
             NSLog("Audio-Session: \(error)")
         }
+    }
+
+    /// A downloaded video plays from the file; the online streams found afterwards join its quality list
+    /// (the playing option stays).
+    func addOnline(_ online: VideoDetails) {
+        guard var cur = current, cur.video.videoId == online.video.videoId, cur.offlineLabel != nil else { return }
+        cur.hlsURL = online.hlsURL
+        cur.master = online.master
+        cur.muxedURL = online.muxedURL
+        cur.audioURL = online.audioURL
+        cur.dash = online.dash
+        cur.captions = online.captions.isEmpty ? cur.captions : online.captions
+        cur.sourceName += " · online: " + online.sourceName
+        current = cur
+        options = Streams.options(for: cur)
     }
 
     func play(_ d: VideoDetails, options: [StreamOption], option: StreamOption, startAt: Double,

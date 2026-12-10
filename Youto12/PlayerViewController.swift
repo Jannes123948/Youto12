@@ -479,6 +479,16 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         Store.shared.addHistory(video)
         pm.play(d, options: opts, option: choice, startAt: start)
         updateQualityUI()
+        // downloaded: also fetch the online qualities (only added to ⚙ → Qualität, the file keeps playing)
+        if d.offlineLabel != nil {
+            let id = d.video.videoId
+            InnerTube.shared.player(id, online: true) { [weak self] r in
+                guard let self = self, case .success(let online) = r, self.video.videoId == id else { return }
+                self.pm.addOnline(online)
+                if let cur = self.pm.current, cur.video.videoId == id { self.details = cur }
+                self.updateQualityUI()
+            }
+        }
     }
 
     private func updateQualityUI() {

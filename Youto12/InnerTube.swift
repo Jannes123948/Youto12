@@ -788,11 +788,13 @@ final class InnerTube {
     /// YouTube je nach Gerät/IP nach ~1 Minute ab (Bild schwarz, Ton läuft kurz weiter = Fehler bei 1:02).
     /// Android-VR lehnt Shorts und manche Videos ab („kein Bot“) – dann bleibt nur der iOS-Client.
     /// `forShorts`: the Shorts player has no web player, so ① falls back to the automatic path there.
-    func player(_ id: String, forShorts: Bool = false, done: @escaping (Result<VideoDetails, Error>) -> Void) {
-        // downloaded: play the file (also without internet)
-        if let item = Downloads.shared.item(id) {
+    /// `online`: also for a downloaded video, fetch the streams (they are added to its quality list)
+    func player(_ id: String, forShorts: Bool = false, online: Bool = false,
+                done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        // downloaded: play the file at once (also without internet); online qualities come afterwards
+        if !online, let item = Downloads.shared.item(id) {
             var d = VideoDetails(video: item.video)
-            d.muxedURL = Downloads.shared.fileURL(item)
+            d.offlineURL = Downloads.shared.fileURL(item)
             d.offlineLabel = item.label
             d.sourceName = "Heruntergeladen (\(item.label), offline)"
             if let i = item.info {
