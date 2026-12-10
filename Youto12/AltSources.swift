@@ -162,110 +162,201 @@ extension InnerTube {
         guard Account.isLoggedIn else { return }
         let way = Settings.streamSource
         guard way == .potoken || way == .auto else { return }
-        Decipher.shared.prepare { _ in }
+        Decipher.shared.warmUp()
         visitorData { vd in
             BotGuard.shared.warmUp()
             if let vd = vd { BotGuard.shared.tokens(for: [vd]) { _ in } }
         }
     }
 
-    /// ③ Faster since 0.2.3: player token and TV config in parallel; stream tokens only when the HLS does not
-    /// play without one (yt-dlp: web_safari's HLS needs none); the check loads 1 KB instead of a whole segment.
+    /// ③ for videos where YouTube answered 403 while playing (main thread): 1 = with player token,
+    /// 2 = with player token and stream token first. Raised by `PlayerManager.recover`.
+    private static var poLevel: [String: Int] = [:]
+
+    static func poTokenRefused(_ id: String) -> Int {
+        let l = min(2, (poLevel[id] ?? 0) + 1)
+        poLevel[id] = l
+        return l
+    }
+
+    /// ③ web_safari HLS (signed in). Since 0.2.4: the player request goes out at once WITHOUT player token
+    /// (yt-dlp: web_safari's HLS needs no PO token); BotGuard mints the token in parallel and is only used when
+    /// that fails. Stream tokens only when the HLS does not play without one. Times go to "Stream-Infos".
     func poTokenPlayer(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
-        let fail: (String) -> Void = { done(.failure(APIError.message("③ PO-Token: " + $0))) }
+        let t0 = Date()
+        var times: [String] = []
+        let timesLock = NSLock()
+        let mark: (String) -> Void = { what in
+            timesLock.lock()
+            times.append(String(format: "%@ %.1f", what, Date().timeIntervalSince(t0)))
+            timesLock.unlock()
+        }
+        let fail: (String) -> Void = { why in
+            mark("Fehler")
+            timesLock.lock()
+            let t = times.joined(separator: ", ")
+            timesLock.unlock()
+            done(.failure(APIError.message("③ PO-Token: " + why + " (Zeiten s: " + t + ")")))
+        }
         guard Account.isLoggedIn else {
             return fail("braucht die Anmeldung mit Google (Einstellungen → Konto).")
         }
+        let level = InnerTube.poLevel[id] ?? 0
         visitorData { vd in
             guard let vd = vd else { return fail("keine Besucher-ID von YouTube.") }
-            // 1. player token (bound to the video ID) and the signature timestamp, at the same time
-            let group = DispatchGroup()
+            mark("Besucher")
+            // runs in parallel: player token (only needed if the fast way fails) and the TV player script (n solver)
             var tokenResult: Result<[String: String], Error>?
-            var cfgResult: Result<Decipher.TVConfig, Error>?
-            group.enter()
+            var tokenWaiter: (() -> Void)?
             BotGuard.shared.tokens(for: [id]) { r in
                 tokenResult = r
-                group.leave()
+                tokenWaiter?()
+                tokenWaiter = nil
             }
-            group.enter()
-            Decipher.shared.prepare { r in
-                DispatchQueue.main.async {
-                    cfgResult = r
-                    group.leave()
-                }
+            Decipher.shared.prepare { _ in }
+            let finished: (VideoDetails, String) -> Void = { d, how in
+                var d = d
+                mark("fertig")
+                timesLock.lock()
+                d.sourceName = "③ Web-HLS (angemeldet, \(how)) · Zeiten s: " + times.joined(separator: ", ")
+                timesLock.unlock()
+                done(.success(d))
             }
-            group.notify(queue: .main) {
-                guard case .success(let pt)? = tokenResult, let playerToken = pt[id] else {
-                    if case .failure(let e)? = tokenResult { return fail(e.localizedDescription) }
-                    return fail("kein Token erzeugt.")
-                }
-                var body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true,
-                                      "serviceIntegrityDimensions": ["poToken": playerToken]]
-                if case .success(let c)? = cfgResult {
-                    body["playbackContext"] = ["contentPlaybackContext": ["signatureTimestamp": c.sts,
-                                                                          "html5Preference": "HTML5_PREF_WANTS"]]
-                }
-                self.post("player", self.webSafari(vd), body) { r in
-                    switch r {
-                    case .failure(let e):
-                        fail(e.localizedDescription)
-                    case .success(let j):
-                        if let ds = J.path(j, "responseContext", "mainAppWebResponseContext", "datasyncId") as? String,
-                           !ds.isEmpty {
-                            InnerTube.datasync = ds
-                        }
-                        if let why = InnerTube.unplayableReason(j) { return fail("YouTube lehnt ab: " + why) }
-                        guard var d = InnerTube.parsePlayer(j, id: id), let hls = d.hlsURL else {
-                            return fail("kein HLS (nur SABR) – angemeldet?")
-                        }
-                        d.dash = []
-                        d.audioURL = nil
-                        d.muxedURL = nil
-                        let ok: (URL, HLSMaster, String) -> Void = { url, master, which in
-                            d.hlsURL = url
-                            d.master = master
-                            d.sourceName = "③ Web-HLS (angemeldet, Stream-Token: \(which))"
-                            done(.success(d))
-                        }
-                        self.fixN(hls.absoluteString) { manifest in
-                            // 2. first without stream token (usually enough)
-                            self.firstWorking(manifest, [(nil, "ohne")], tried: []) { found, tried in
-                                if let f = found { return ok(f.0, f.1, f.2) }
-                                // 3. stream tokens: signed in → bound to the account's data sync ID (as yt-dlp);
-                                //    YouTube experiment → video ID; logged out → visitor data
-                                var ids: [String] = []
-                                if let ds = InnerTube.datasync { ids.append(ds) }
-                                ids += [id, vd]
-                                BotGuard.shared.tokens(for: ids) { r in
-                                    guard case .success(let tokens) = r else {
-                                        if case .failure(let e) = r { return fail(e.localizedDescription) }
-                                        return
-                                    }
-                                    let names = ["Konto", "Video", "Besucher"].suffix(ids.count)
-                                    let candidates: [(String?, String)] = zip(ids, names).compactMap {
-                                        pair -> (String?, String)? in tokens[pair.0].map { ($0, pair.1) }
-                                    }
-                                    self.firstWorking(manifest, candidates, tried: tried) { found, tried in
-                                        if let f = found { return ok(f.0, f.1, f.2) }
-                                        fail("Stream-Token abgelehnt – " + tried.joined(separator: "; "))
-                                    }
+            // 1. fast: without player token (skipped after a 403 for this video)
+            let fast: (@escaping (Result<(VideoDetails, String), Error>) -> Void) -> Void = { cb in
+                if level > 0 { return cb(.failure(APIError.message("übersprungen (403 beim Abspielen)"))) }
+                self.poTokenAttempt(id, vd, playerToken: nil, streamTokenFirst: false, mark: mark, done: cb)
+            }
+            fast { r in
+                switch r {
+                case .success(let (d, how)):
+                    finished(d, "Player-Token: nicht nötig, " + how)
+                case .failure(let e1):
+                    DispatchQueue.main.async {     // tokenResult/tokenWaiter live on the main thread
+                        // 2. with player token (+ signature timestamp), as up to 0.2.3
+                        let slow: () -> Void = {
+                            guard case .success(let pt)? = tokenResult, let token = pt[id] else {
+                                if case .failure(let e)? = tokenResult {
+                                    return fail(e1.localizedDescription + " / Token: " + e.localizedDescription)
+                                }
+                                return fail(e1.localizedDescription + " / kein Token erzeugt.")
+                            }
+                            mark("Token")
+                            self.poTokenAttempt(id, vd, playerToken: token, streamTokenFirst: level >= 2, mark: mark) { r2 in
+                                switch r2 {
+                                case .success(let (d, how)): finished(d, "Player-Token: ja, " + how)
+                                case .failure(let e2): fail("ohne Token: " + e1.localizedDescription + " / mit Token: " + e2.localizedDescription)
                                 }
                             }
                         }
+                        if tokenResult != nil { slow() } else { tokenWaiter = slow }
                     }
                 }
             }
         }
     }
 
+    /// One player request (web_safari) + manifest check; result: details and a note on the stream token.
+    private func poTokenAttempt(_ id: String, _ vd: String, playerToken: String?, streamTokenFirst: Bool,
+                                mark: @escaping (String) -> Void,
+                                done: @escaping (Result<(VideoDetails, String), Error>) -> Void) {
+        let fail: (String) -> Void = { done(.failure(APIError.message($0))) }
+        let send: (Int?) -> Void = { sts in
+            var body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
+            if let t = playerToken { body["serviceIntegrityDimensions"] = ["poToken": t] }
+            if let sts = sts {
+                body["playbackContext"] = ["contentPlaybackContext": ["signatureTimestamp": sts,
+                                                                      "html5Preference": "HTML5_PREF_WANTS"]]
+            }
+            self.post("player", self.webSafari(vd), body) { r in
+                mark(playerToken == nil ? "Player" : "Player mit Token")
+                switch r {
+                case .failure(let e):
+                    fail(e.localizedDescription)
+                case .success(let j):
+                    if let ds = J.path(j, "responseContext", "mainAppWebResponseContext", "datasyncId") as? String,
+                       !ds.isEmpty {
+                        InnerTube.datasync = ds
+                    }
+                    if let why = InnerTube.unplayableReason(j) { return fail("YouTube lehnt ab: " + why) }
+                    guard var d = InnerTube.parsePlayer(j, id: id), let hls = d.hlsURL else {
+                        return fail("kein HLS (nur SABR)")
+                    }
+                    d.dash = []
+                    d.audioURL = nil
+                    d.muxedURL = nil
+                    self.fixN(hls.absoluteString) { manifest, nNote in
+                        mark(nNote)
+                        let ok: (URL, HLSMaster, String) -> Void = { url, master, which in
+                            mark("Prüfung")
+                            d.hlsURL = url
+                            d.master = master
+                            done(.success((d, "Stream-Token: " + which)))
+                        }
+                        // stream tokens: signed in → bound to the account's data sync ID (as yt-dlp);
+                        // YouTube experiment → video ID; logged out → visitor data
+                        let withTokens: ([String], @escaping ((URL, HLSMaster, String)?, [String]) -> Void) -> Void = { tried, cb in
+                            var ids: [String] = []
+                            if let ds = InnerTube.datasync { ids.append(ds) }
+                            ids += [id, vd]
+                            BotGuard.shared.tokens(for: ids) { r in
+                                guard case .success(let tokens) = r else {
+                                    var why = "keine Stream-Token"
+                                    if case .failure(let e) = r { why = e.localizedDescription }
+                                    return cb(nil, tried + ["Token: " + why])
+                                }
+                                let names = ["Konto", "Video", "Besucher"].suffix(ids.count)
+                                let candidates: [(String?, String)] = zip(ids, names).compactMap {
+                                    pair -> (String?, String)? in tokens[pair.0].map { ($0, pair.1) }
+                                }
+                                self.firstWorking(manifest, videoId: id, candidates, tried: tried, done: cb)
+                            }
+                        }
+                        let finish: ((URL, HLSMaster, String)?, [String]) -> Void = { found, tried in
+                            if let f = found { return ok(f.0, f.1, f.2) }
+                            fail("Stream abgelehnt – " + tried.joined(separator: "; "))
+                        }
+                        if streamTokenFirst {
+                            // after a 403 while playing: tokens first, without as the last try
+                            withTokens([]) { found, tried in
+                                if let f = found { return ok(f.0, f.1, f.2) }
+                                self.firstWorking(manifest, videoId: id, [(nil, "ohne")], tried: tried, done: finish)
+                            }
+                        } else {
+                            // first without stream token (usually enough)
+                            self.firstWorking(manifest, videoId: id, [(nil, "ohne")], tried: []) { found, tried in
+                                if let f = found { return ok(f.0, f.1, f.2) }
+                                mark("Prüfung ohne")
+                                withTokens(tried, finish)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // without token: send at once (HLS needs no signature timestamp); with token: as before with sts
+        if playerToken == nil { return send(nil) }
+        Decipher.shared.prepare { cfg in
+            DispatchQueue.main.async {
+                if case .success(let c) = cfg { send(c.sts) } else { send(nil) }
+            }
+        }
+    }
+
     /// `/n/<value>/` in the manifest path must be the solved value (like on the stream URLs).
-    private func fixN(_ url: String, done: @escaping (String) -> Void) {
-        guard let n = Decipher.first(#"/n/([^/]+)/"#, url) else { return done(url) }
-        Decipher.shared.solve(n: [n], sig: []) { r in
-            if case .success(let s) = r, let real = s.n[n] {
-                done(url.replacingOccurrences(of: "/n/\(n)/", with: "/n/\(real)/"))
-            } else {
-                done(url)
+    /// Waits for the TV player script first (up to 0.2.3 a solve before it had loaded failed silently).
+    private func fixN(_ url: String, done: @escaping (String, String) -> Void) {
+        guard let n = Decipher.first(#"/n/([^/]+)/"#, url) else { return done(url, "kein n") }
+        Decipher.shared.prepare { cfg in
+            if case .failure(let e) = cfg { return done(url, "n ungelöst (" + e.localizedDescription + ")") }
+            Decipher.shared.solve(n: [n], sig: []) { r in
+                if case .success(let s) = r, let real = s.n[n] {
+                    done(url.replacingOccurrences(of: "/n/\(n)/", with: "/n/\(real)/"), "n gelöst")
+                } else {
+                    var why = "?"
+                    if case .failure(let e) = r { why = e.localizedDescription }
+                    done(url, "n ungelöst (" + why + ")")
+                }
             }
         }
     }
@@ -284,14 +375,15 @@ extension InnerTube {
         return c.string ?? manifest
     }
 
-    /// Tries the stream tokens in order: master + the start variant's list + the first KB of its first segment
-    /// must load. `tried` collects what happened, for the error message ("Konto: Stück 403 …").
-    private func firstWorking(_ manifest: String, _ tokens: [(String?, String)], tried: [String],
+    /// Tries the stream tokens in order. A token counts when the master loads and, at the same time, the start
+    /// variant, the variant of the remembered quality and the default audio list (each: list + first KB of the
+    /// first segment) answer. Up to 0.2.3 only the start variant was checked → 403 later with other levels/audio.
+    private func firstWorking(_ manifest: String, videoId: String, _ tokens: [(String?, String)], tried: [String],
                               done: @escaping ((URL, HLSMaster, String)?, [String]) -> Void) {
         guard let first = tokens.first else { return done(nil, tried) }
         let (pot, name) = first
         let next: (String) -> Void = { why in
-            self.firstWorking(manifest, Array(tokens.dropFirst()), tried: tried + [name + ": " + why], done: done)
+            self.firstWorking(manifest, videoId: videoId, Array(tokens.dropFirst()), tried: tried + [name + ": " + why], done: done)
         }
         guard let url = URL(string: pot.map { InnerTube.manifestWithPot(manifest, $0) } ?? manifest) else {
             return next("Adresse")
@@ -301,28 +393,57 @@ extension InnerTube {
         session.dataTask(with: req) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200, let text = data.flatMap({ String(data: $0, encoding: .utf8) }),
-                  let master = HLSMaster(text: text),
-                  // the variant AVPlayer starts with (the first one of the Auto list)
-                  let start = master.ordered.first,
-                  let vu = URL(string: start.uri, relativeTo: url) else {
+                  let master = HLSMaster(text: text, videoId: videoId),
+                  let start = master.ordered.first else {
                 return next("Liste HTTP \(code)")
             }
-            self.session.dataTask(with: vu) { data, response, _ in
-                let c2 = (response as? HTTPURLResponse)?.statusCode ?? 0
-                let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                let seg = text.components(separatedBy: .newlines).first { !$0.isEmpty && !$0.hasPrefix("#") }
-                guard c2 == 200, let s = seg, let su = URL(string: s, relativeTo: vu) else {
-                    return next("Stufe HTTP \(c2)")
+            var targets: [(String, String)] = [("Start " + start.label, start.uri)]
+            if let l = Settings.lastQualityLabel, l != start.label, let v = master.variants.first(where: { $0.label == l }) {
+                targets.append((l, v.uri))
+            }
+            let audios = master.header.filter { $0.hasPrefix("#EXT-X-MEDIA:") && HLSMaster.attribute($0, "TYPE") == "AUDIO" }
+            if let a = audios.first(where: { HLSMaster.attribute($0, "DEFAULT") == "YES" }) ?? audios.first,
+               let u = HLSMaster.attribute(a, "URI") {
+                targets.append(("Ton", u))
+            }
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var problems: [String] = []
+            for (what, uri) in targets {
+                guard let u = URL(string: uri, relativeTo: url) else { continue }
+                group.enter()
+                self.checkMediaList(u) { problem in
+                    if let p = problem {
+                        lock.lock()
+                        problems.append(what + " " + p)
+                        lock.unlock()
+                    }
+                    group.leave()
                 }
-                var sr = URLRequest(url: su)
-                sr.setValue("AppleCoreMedia/1.0.0.16H71 (iPhone; U; CPU OS 12_5 like Mac OS X; de_de)",
-                            forHTTPHeaderField: "User-Agent")
-                // only the beginning: whether YouTube answers is enough (up to 0.2.2 the whole segment was loaded)
-                sr.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
-                self.session.dataTask(with: sr) { _, response, _ in
-                    let c3 = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    if c3 == 200 || c3 == 206 { done((url, master, name), tried) } else { next("Stück HTTP \(c3)") }
-                }.resume()
+            }
+            group.notify(queue: .global()) {
+                if problems.isEmpty { done((url, master, name), tried) } else { next(problems.joined(separator: ", ")) }
+            }
+        }.resume()
+    }
+
+    /// Media playlist + the first KB of its first segment; nil = fine, otherwise what failed ("Stück HTTP 403").
+    private func checkMediaList(_ u: URL, done: @escaping (String?) -> Void) {
+        session.dataTask(with: u) { data, response, _ in
+            let c2 = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let seg = text.components(separatedBy: .newlines).first { !$0.isEmpty && !$0.hasPrefix("#") }
+            guard c2 == 200, let s = seg, let su = URL(string: s, relativeTo: u) else {
+                return done("Liste HTTP \(c2)")
+            }
+            var sr = URLRequest(url: su)
+            sr.setValue("AppleCoreMedia/1.0.0.16H71 (iPhone; U; CPU OS 12_5 like Mac OS X; de_de)",
+                        forHTTPHeaderField: "User-Agent")
+            // only the beginning: whether YouTube answers is enough
+            sr.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+            self.session.dataTask(with: sr) { _, response, _ in
+                let c3 = (response as? HTTPURLResponse)?.statusCode ?? 0
+                done(c3 == 200 || c3 == 206 ? nil : "Stück HTTP \(c3)")
             }.resume()
         }.resume()
     }
@@ -414,7 +535,7 @@ extension InnerTube {
                                      bitrate: bitrate, label: HLSMaster.label(height: min(w, h), fps: fps),
                                      initEnd: ini.1, indexStart: idx.0, indexEnd: idx.1))
         }
-        if let best = AudioTracks.pick(d.dash.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }).first {
+        if let best = AudioTracks.pick(d.dash.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }, videoId: d.video.videoId).first {
             d.audioURL = best.url
         }
         return d

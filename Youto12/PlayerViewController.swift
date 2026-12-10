@@ -356,26 +356,41 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func loadDetailsNow(_ gen: Int) {
-        if Settings.effectiveSource(for: video.videoId) == .web {
+        if Settings.effectiveSource(for: video.videoId) == .web && Downloads.shared.item(video.videoId) == nil {
             pm.stop()
             showWebPlayer(video.videoId, start: Store.shared.resumePosition(video.videoId, length: video.lengthSeconds))
             updateQualityUI()
         }
         table.reloadData()
-        InnerTube.shared.videoDetails(video.videoId) { [weak self] result in
+        var started = false
+        let adopt: (VideoDetails) -> Void = { [weak self] d in
+            guard let self = self else { return }
+            // web player without stream data: keep what we already know about the video
+            var v = d.video.title.isEmpty ? self.video : d.video
+            if v.publishedText == nil { v.publishedText = self.video.publishedText }
+            if v.authorThumb == nil { v.authorThumb = d.authorThumb ?? self.video.authorThumb }
+            v.isShort = self.video.isShort
+            self.video = v
+            self.updateMini()
+        }
+        // start playing as soon as the streams are there (related videos and comments come afterwards)
+        let ready: (VideoDetails) -> Void = { [weak self] d in
+            guard let self = self, gen == self.generation, !started else { return }
+            started = true
+            adopt(d)
+            self.startPlayback(d)
+        }
+        InnerTube.shared.videoDetails(video.videoId, playerReady: ready) { [weak self] result in
             guard let self = self, gen == self.generation else { return }
             self.isLoadingDetails = false
             switch result {
             case .success(let d):
                 self.details = d
-                // web player without stream data: keep what we already know about the video
-                var v = d.video.title.isEmpty ? self.video : d.video
-                if v.publishedText == nil { v.publishedText = self.video.publishedText }
-                if v.authorThumb == nil { v.authorThumb = d.authorThumb ?? self.video.authorThumb }
-                v.isShort = self.video.isShort
-                self.video = v
-                self.updateMini()
-                self.startPlayback(d)
+                adopt(d)
+                if !started {
+                    started = true
+                    self.startPlayback(d)
+                }
                 self.loadCommentPreview(gen)
             case .failure(let e):
                 // "Automatisch": Pi not reachable any more → Android-VR; refused → ③ (signed in) → web player
@@ -410,7 +425,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func startPlayback(_ d: VideoDetails) {
-        if Settings.effectiveSource(for: d.video.videoId) == .web {
+        if Settings.effectiveSource(for: d.video.videoId) == .web && d.offlineLabel == nil {
             Store.shared.addHistory(video)
             // already started in loadDetails (or already handed over to the iOS player)
             if webPlayer?.videoId == d.video.videoId || pm.currentVideoId == d.video.videoId {
@@ -512,7 +527,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         URLSession.shared.dataTask(with: url) { data, _, _ in
             var h = d
             h.hlsURL = url
-            if let data = data, let text = String(data: data, encoding: .utf8) { h.master = HLSMaster(text: text) }
+            if let data = data, let text = String(data: data, encoding: .utf8) { h.master = HLSMaster(text: text, videoId: d.video.videoId) }
             DispatchQueue.main.async { go(h) }
         }.resume()
     }
@@ -731,15 +746,17 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         if webPlayer == nil, let item = pm.player.currentItem,
            let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible), group.options.count > 1 {
             let current = item.currentMediaSelection.selectedMediaOption(in: group)
+            let id = video.videoId
             entries.append(MenuEntry.sub("Tonspur", icon: "🔊", detail: current?.displayName ?? "–") {
                 let list = group.options.map { o in
                     MenuEntry(o.displayName, checked: o == current) {
                         item.select(o, in: group)
-                        Settings.audioLanguage = AudioTracks.preferenceCode(
-                            language: o.extendedLanguageTag ?? o.locale?.languageCode, displayName: o.displayName)
+                        // only for this video; all others follow the setting
+                        AudioTracks.setOverride(AudioTracks.preferenceCode(
+                            language: o.extendedLanguageTag ?? o.locale?.languageCode, displayName: o.displayName), for: id)
                     }
                 }
-                return ("Tonspur (wird gemerkt)", list)
+                return ("Tonspur (nur für dieses Video)", list)
             })
         } else if webPlayer == nil, let m = details?.master, m.audioChoices.count > 1 {
             // YouTube's HLS (③): one set of variants per language → choosing rebuilds the master
@@ -748,11 +765,12 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                                          detail: m.audioChoices.first { $0.code == current }?.name ?? "–") { [weak self] in
                 let list = m.audioChoices.map { c in
                     MenuEntry(c.name, checked: c.code == current) { [weak self] in
-                        Settings.audioLanguage = c.code
-                        self?.reloadAudioLanguage()
+                        guard let self = self else { return }
+                        AudioTracks.setOverride(c.code, for: self.video.videoId)
+                        self.reloadAudioLanguage()
                     }
                 }
-                return ("Tonspur (wird gemerkt)", list)
+                return ("Tonspur (nur für dieses Video)", list)
             })
         }
         let speed = pm.speed
@@ -806,7 +824,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     /// Same video, other language from YouTube's HLS (③), at the same position and quality
     private func reloadAudioLanguage() {
-        guard var d = details, let text = d.master?.sourceText, let m = HLSMaster(text: text) else { return }
+        guard var d = details, let text = d.master?.sourceText, let m = HLSMaster(text: text, videoId: video.videoId) else { return }
         m.startLabel = d.master?.startLabel
         d.master = m
         details = d
@@ -1012,6 +1030,10 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             Store.shared.toggleFavorite(self.video)
         }
         cell.onQuality = { [weak self] in self?.showPlayerMenu() }
+        cell.onDownload = { [weak self] in
+            guard let self = self else { return }
+            self.showDownloadMenu(self.video)
+        }
         cell.onDescription = { [weak self] in self?.showDescription() }
         cell.onComments = { [weak self] in self?.showComments() }
         return cell

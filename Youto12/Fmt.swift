@@ -2,6 +2,17 @@ import Foundation
 
 /// Formatierung auf Deutsch.
 enum Fmt {
+    /// "vor 3 Tagen" / "3 days ago" → seconds (approximate), nil if unknown
+    static func secondsAgo(_ text: String?) -> Int? {
+        guard let t = text?.lowercased(),
+              let n = Int(t.components(separatedBy: CharacterSet.decimalDigits.inverted).first { !$0.isEmpty } ?? "") else { return nil }
+        let units: [(String, Int)] = [("sekunde", 1), ("second", 1), ("minute", 60), ("stunde", 3600), ("hour", 3600),
+                                      ("tag", 86400), ("day", 86400), ("woche", 604800), ("week", 604800),
+                                      ("monat", 2592000), ("month", 2592000), ("jahr", 31536000), ("year", 31536000)]
+        guard let u = units.first(where: { t.contains($0.0) }) else { return nil }
+        return n * u.1
+    }
+
     static func duration(_ s: Int) -> String {
         let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
         if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }

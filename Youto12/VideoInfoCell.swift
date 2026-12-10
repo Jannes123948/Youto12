@@ -14,6 +14,8 @@ final class VideoInfoCell: UITableViewCell {
     private let shareButton = UIButton(type: .custom)
     private let saveButton = UIButton(type: .custom)
     private let qualityButton = UIButton(type: .custom)
+    private let downloadButton = UIButton(type: .custom)
+    private var downloadId: String?
     private let descCard = UIView()
     private let descStats = UILabel()
     private let descText = UILabel()
@@ -28,6 +30,7 @@ final class VideoInfoCell: UITableViewCell {
     var onShare: ((UIView) -> Void)?
     var onSave: (() -> Void)?
     var onQuality: (() -> Void)?
+    var onDownload: (() -> Void)?
     var onDescription: (() -> Void)?
     var onComments: (() -> Void)?
 
@@ -79,17 +82,20 @@ final class VideoInfoCell: UITableViewCell {
         channelRow.alignment = .center
 
         // Action buttons (scrollable, each button only as wide as its text)
-        let actionStack = UIStackView(arrangedSubviews: [likeButton, shareButton, saveButton, qualityButton])
+        let actionStack = UIStackView(arrangedSubviews: [likeButton, shareButton, saveButton, downloadButton, qualityButton])
         actionStack.axis = .horizontal
         actionStack.spacing = 8
         actionStack.translatesAutoresizingMaskIntoConstraints = false
-        for b in [likeButton, shareButton, saveButton, qualityButton] {
+        for b in [likeButton, shareButton, saveButton, downloadButton, qualityButton] {
             b.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
         likeButton.addTarget(self, action: #selector(likeTapped), for: .touchUpInside)
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
         saveButton.addTarget(self, action: #selector(saveTapped), for: .touchUpInside)
         qualityButton.addTarget(self, action: #selector(qualityTapped), for: .touchUpInside)
+        downloadButton.addTarget(self, action: #selector(downloadTapped), for: .touchUpInside)
+        // progress of a running download, without reloading the whole page
+        NotificationCenter.default.addObserver(self, selector: #selector(updateDownload), name: .downloadsChanged, object: nil)
         let actionScroll = UIScrollView()
         actionScroll.showsHorizontalScrollIndicator = false
         actionScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -189,6 +195,8 @@ final class VideoInfoCell: UITableViewCell {
         Theme.chip(shareButton, "↗︎ Teilen")
         Theme.chip(saveButton, favorite ? "♥ Gespeichert" : "♡ Speichern")
         Theme.chip(qualityButton, "⚙ " + (quality ?? "Qualität"))
+        downloadId = video.videoId
+        updateDownload()
 
         descStats.text = stats.joined(separator: "   ")
         descStats.isHidden = stats.isEmpty
@@ -213,6 +221,14 @@ final class VideoInfoCell: UITableViewCell {
     @objc private func shareTapped() { onShare?(shareButton) }
     @objc private func saveTapped() { onSave?() }
     @objc private func qualityTapped() { onQuality?() }
+    @objc private func downloadTapped() { onDownload?() }
+
+    @objc private func updateDownload() {
+        guard let id = downloadId else { return }
+        let text = Downloads.shared.buttonText(id)
+        if downloadButton.title(for: .normal) == text { return }
+        Theme.chip(downloadButton, text, light: Downloads.shared.item(id) != nil)
+    }
     @objc private func descTapped() { onDescription?() }
     @objc private func commentsTapped() { onComments?() }
 }

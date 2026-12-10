@@ -498,6 +498,66 @@ final class InnerTube {
         }.resume()
     }
 
+    /// Latest videos of many channels (Abos tab, Shorts of the Abos). Up to 0.2.3 all RSS requests ran at once:
+    /// with many subscriptions most of them waited for a connection, timed out and those channels were missing.
+    /// Now at most 6 at a time, a failed feed is tried again, then the channel page is used instead.
+    /// Calls back on the main thread with all videos and the names of channels that could not be loaded.
+    func feeds(_ channels: [ChannelRef], done: @escaping ([Video], [String]) -> Void) {
+        var pending = channels
+        var running = 0
+        var all: [Video] = []
+        var failed: [String] = []
+        func next() {
+            while running < 6, !pending.isEmpty {
+                let ch = pending.removeFirst()
+                running += 1
+                feedRobust(ch.authorId, attempt: 0) { r in
+                    running -= 1
+                    switch r {
+                    case .success(let list):
+                        for original in list {
+                            var v = original
+                            if v.author == nil { v.author = ch.author }
+                            if v.authorId == nil { v.authorId = ch.authorId }
+                            all.append(v)
+                        }
+                    case .failure:
+                        failed.append(ch.author)
+                    }
+                    if running == 0 && pending.isEmpty { done(all, failed) } else { next() }
+                }
+            }
+        }
+        if channels.isEmpty { return done([], []) }
+        next()
+    }
+
+    private func feedRobust(_ id: String, attempt: Int, done: @escaping (Result<[Video], Error>) -> Void) {
+        feed(id) { r in
+            if case .success = r { return done(r) }
+            if attempt < 1 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.feedRobust(id, attempt: attempt + 1, done: done) }
+                return
+            }
+            // RSS refuses this channel: its video page instead (dates estimated from "vor 3 Tagen")
+            self.channel(id, tab: .videos, continuation: nil) { r2 in
+                DispatchQueue.main.async {
+                    switch r2 {
+                    case .success(let (_, page)):
+                        let now = Int(Date().timeIntervalSince1970)
+                        done(.success(page.videos.map { v in
+                            var v = v
+                            if v.published == nil, let ago = Fmt.secondsAgo(v.publishedText) { v.published = now - ago }
+                            return v
+                        }))
+                    case .failure:
+                        done(r)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: Konto
 
     /// Personalized YouTube home page (logged in only). Contains videos and shorts.
@@ -609,6 +669,30 @@ final class InnerTube {
         }
     }
 
+    // MARK: Suchvorschläge
+
+    /// YouTube's search suggestions while typing (like in the app). Calls back on the main thread, [] on errors.
+    func suggestions(_ q: String, done: @escaping ([String]) -> Void) {
+        var c = URLComponents(string: "https://suggestqueries-clients6.youtube.com/complete/search")
+        c?.queryItems = [URLQueryItem(name: "client", value: "youtube"), URLQueryItem(name: "ds", value: "yt"),
+                         URLQueryItem(name: "hl", value: "de"), URLQueryItem(name: "gl", value: Settings.region),
+                         URLQueryItem(name: "ie", value: "utf-8"), URLQueryItem(name: "oe", value: "utf-8"),
+                         URLQueryItem(name: "q", value: q)]
+        guard let url = c?.url else { return done([]) }
+        session.dataTask(with: url) { data, _, _ in
+            // window.google.ac.h(["q",[["vorschlag",0,[512]], …],{…}])
+            var out: [String] = []
+            if let data = data, let text = String(data: data, encoding: .utf8),
+               let a = text.firstIndex(of: "("), let b = text.lastIndex(of: ")"), a < b,
+               let json = String(text[text.index(after: a)..<b]).data(using: .utf8),
+               let arr = (try? JSONSerialization.jsonObject(with: json, options: [])) as? [Any],
+               arr.count > 1, let list = arr[1] as? [Any] {
+                out = list.compactMap { ($0 as? [Any])?.first as? String }
+            }
+            DispatchQueue.main.async { done(out) }
+        }.resume()
+    }
+
     // MARK: Startseite
 
     /// Popular videos of the week for a search term (YouTube no longer has a trends page).
@@ -705,6 +789,14 @@ final class InnerTube {
     /// Android-VR lehnt Shorts und manche Videos ab („kein Bot“) – dann bleibt nur der iOS-Client.
     /// `forShorts`: the Shorts player has no web player, so ① falls back to the automatic path there.
     func player(_ id: String, forShorts: Bool = false, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        // downloaded: play the file (also without internet)
+        if let item = Downloads.shared.item(id) {
+            var d = VideoDetails(video: item.video)
+            d.muxedURL = Downloads.shared.fileURL(item)
+            d.offlineLabel = item.label
+            d.sourceName = "Heruntergeladen (\(item.label), offline)"
+            return DispatchQueue.main.async { done(.success(d)) }
+        }
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
         var source = Settings.effectiveSource(for: id)
         if forShorts && (source == .web || (Settings.streamSource == .auto && (source == .vr || source == .potoken))) {
@@ -808,6 +900,42 @@ final class InnerTube {
         }
     }
 
+    /// Streams for a download (main thread): separate tracks (DASH) whose files can be loaded completely
+    /// without PO token – Android-VR, else the own server (Pi), else Android's single MP4 (360p).
+    /// Result: details + client name (for fresh URLs when YouTube refuses a part).
+    func downloadSource(_ id: String, done: @escaping (Result<(VideoDetails, String), Error>) -> Void) {
+        let main: (Result<(VideoDetails, String), Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
+        let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
+        let fallback: (String) -> Void = { why in
+            let mp4 = {
+                self.playerAlternative(id, step: 2) { r in
+                    switch r {
+                    case .success(let d): main(.success((d, "ANDROID")))
+                    case .failure(let e): main(.failure(APIError.message(why + " / " + e.localizedDescription)))
+                    }
+                }
+            }
+            if ServerCheck.reachable {
+                self.serverPlayer(id) { r in
+                    if case .success(let d) = r, !d.dash.isEmpty { return main(.success((d, "SERVER"))) }
+                    mp4()
+                }
+            } else {
+                mp4()
+            }
+        }
+        post("player", androidVR, body) { r in
+            switch r {
+            case .success(let j):
+                if let why = InnerTube.unplayableReason(j) { return fallback("Android-VR: " + why) }
+                guard let d = InnerTube.parsePlayer(j, id: id), !d.dash.isEmpty else { return fallback("Android-VR: keine Spuren") }
+                main(.success((d, "ANDROID_VR")))
+            case .failure(let e):
+                fallback("Android-VR: " + e.localizedDescription)
+            }
+        }
+    }
+
     /// Fresh stream URLs (itag → URL) of one client, for the local proxy when YouTube refuses a segment.
     func streamURLs(_ id: String, client: String, done: @escaping ([String: URL]) -> Void) {
         if altStreamURLs(id, client: client, done: done) { return }
@@ -893,7 +1021,7 @@ final class InnerTube {
         session.dataTask(with: url) { data, _, _ in
             var out = d
             if let data = data, let text = String(data: data, encoding: .utf8) {
-                out.master = HLSMaster(text: text)
+                out.master = HLSMaster(text: text, videoId: d.video.videoId)
             }
             if out.master == nil {
                 fromDash(out)
@@ -946,7 +1074,7 @@ final class InnerTube {
                                 url: url, isAuto: (t["kind"] as? String) == "asr")
         }
         // Several audio languages (dubs, AI dubbing): all stay, DashHLS offers up to 4 (see AudioTracks)
-        if let best = AudioTracks.pick(d.dash.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }).first {
+        if let best = AudioTracks.pick(d.dash.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }, videoId: id).first {
             d.audioURL = best.url
         }
         return d
@@ -971,13 +1099,19 @@ final class InnerTube {
     }
 
     /// Player-Daten und Infos (Kanal, ähnliche Videos) parallel laden.
-    func videoDetails(_ id: String, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+    /// `playerReady`: called (main thread) as soon as the streams are there, so playback does not wait for
+    /// the `next` request (related videos, comments – a large answer that takes a while on older iPhones).
+    func videoDetails(_ id: String, playerReady: ((VideoDetails) -> Void)? = nil,
+                      done: @escaping (Result<VideoDetails, Error>) -> Void) {
         let group = DispatchGroup()
         var playerResult: Result<VideoDetails, Error>?
         var nextInfo: NextInfo?
         group.enter()
         player(id) { r in
             playerResult = r
+            if case .success(let d) = r, let ready = playerReady {
+                DispatchQueue.main.async { ready(d) }
+            }
             group.leave()
         }
         group.enter()

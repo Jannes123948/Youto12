@@ -17,6 +17,9 @@ struct StreamOption {
 
 enum Streams {
     static func options(for d: VideoDetails) -> [StreamOption] {
+        if let l = d.offlineLabel, let u = d.muxedURL {
+            return [StreamOption(label: l + " (offline)", kind: .url(u), height: 1, audioOnly: l == Downloads.Quality.audio.rawValue)]
+        }
         var out: [StreamOption] = []
         let live = d.video.liveNow == true
         if let m = d.master {
@@ -134,6 +137,9 @@ final class PlayerManager: NSObject {
 
     private override init() {
         super.init()
+        // use our DEFAULT track (preferred language), not the iPhone's system language
+        player.appliesMediaSelectionCriteriaAutomatically = false
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkStuck() }
         setupRemoteCommands()
         LocalProxy.shared.onLog = { [weak self] line in
             DispatchQueue.main.async {
@@ -183,6 +189,7 @@ final class PlayerManager: NSObject {
     func play(_ d: VideoDetails, options: [StreamOption], option: StreamOption, startAt: Double,
               isRecovery: Bool = false) {
         if !isRecovery {
+            quickRebuilds = 0
             recoveries = 0
             errorLog = []
             forcedCount = 0
@@ -204,6 +211,10 @@ final class PlayerManager: NSObject {
         let (item, hlsLoader) = Streams.makeItem(option, d)
         loader = hlsLoader
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            if item.status == .readyToPlay {
+                DispatchQueue.main.async { AudioTracks.applyPreference(to: item, videoId: d.video.videoId) }
+                return
+            }
             guard item.status == .failed else { return }
             let msg = item.error?.localizedDescription ?? "Unbekannter Fehler"
             DispatchQueue.main.async {
@@ -276,6 +287,35 @@ final class PlayerManager: NSObject {
 
     // MARK: Automatic recovery when the stream gets stuck
 
+    /// User report (0.2.4): at a fixed quality the picture sometimes stops; choosing another quality and back
+    /// helps. That is a new player item with the same addresses at the same position – done here by itself
+    /// after 6 s without progress (at most 4× per video; after that the normal recovery with fresh addresses).
+    private var stuckSince: Date?
+    private var stuckAt = -1.0
+    private var quickRebuilds = 0
+
+    private func checkStuck() {
+        guard let d = current, let o = currentOption, !recovering, let item = player.currentItem,
+              item.status == .readyToPlay, player.rate > 0,
+              player.timeControlStatus == .waitingToPlayAtSpecifiedRate else {
+            stuckSince = nil
+            return
+        }
+        let pos = position
+        guard pos > 0.5 else { return }                 // still starting
+        if stuckSince == nil || abs(pos - stuckAt) > 0.5 {
+            stuckSince = Date()
+            stuckAt = pos
+            return
+        }
+        guard let since = stuckSince, Date().timeIntervalSince(since) >= 6, quickRebuilds < 4 else { return }
+        stuckSince = nil
+        quickRebuilds += 1
+        errorLog.append("Hänger bei \(Fmt.duration(Int(pos))) → Player neu aufgebaut (\(quickRebuilds))")
+        play(d, options: options, option: o, startAt: pos, isRecovery: true)
+        onReloaded?()
+    }
+
     @objc private func itemStalled(_ n: Notification) {
         guard let item = n.object as? AVPlayerItem, item == player.currentItem else { return }
         DispatchQueue.main.async { self.scheduleRecovery(after: 20) }
@@ -343,6 +383,11 @@ final class PlayerManager: NSObject {
         let id = d.video.videoId
         errorLog.append("Neu laden bei \(Fmt.duration(Int(t))) (Versuch \(recoveries))")
         if Settings.streamSource == .auto { ServerCheck.refresh() }      // maybe left home
+        // ③ refused (403): next time with player token, then with stream token first
+        if d.sourceName.hasPrefix("③"), failed || errorLog.suffix(6).contains(where: { $0.hasPrefix("HTTP 403") }) {
+            let level = InnerTube.poTokenRefused(id)
+            errorLog.append("③: YouTube verweigert (403) → " + (level == 1 ? "mit Player-Token" : "mit Stream-Token"))
+        }
         // "Automatisch": the current way keeps breaking off for this video → next one (VR → ③ → web player)
         let way = Settings.effectiveSource(for: id)
         if Settings.streamSource == .auto && (way == .vr || way == .potoken) && recoveries % 3 == 0 {

@@ -142,6 +142,73 @@ final class Decipher {
     }
 
     private var pendingSts = 0
+    /// Player version whose n/sig functions are compiled in the JS context (see `solveCompiled`)
+    private var compiledPath: String?
+
+    /// Up to 0.2.3 every solve handed the whole preprocessed player (megabytes) to the solver, which compiled it
+    /// again with `Function(...)` – seconds per video on an older iPhone (③ needs it for `/n/` in every manifest).
+    /// Now it is compiled once per player version and the functions are kept in the context.
+    private static let compiledJS = """
+    var __yt12 = null;
+    function __yt12load(p) { var r = { n: null, sig: null }; Function("_result", p)(r); __yt12 = r; return !!(r.n || r.sig); }
+    function __yt12solve(type, list) {
+      var f = __yt12 && __yt12[type];
+      if (!f) { throw "Funktion " + type + " fehlt"; }
+      var o = {};
+      for (var i = 0; i < list.length; i++) { o[list[i]] = f(list[i]); }
+      return o;
+    }
+    """
+
+    /// Compiles the preprocessed player's n/sig functions into the context once per player version.
+    private func compileIfNeeded(_ ctx: JSContext) -> Bool {
+        guard let pre = preprocessed, let path = preparedPath else { return false }
+        if compiledPath == path { return true }
+        var jsError: String?
+        ctx.exceptionHandler = { _, ex in jsError = ex?.toString() }
+        let started = Date()
+        ctx.evaluateScript(Decipher.compiledJS)
+        let ok = ctx.objectForKeyedSubscript("__yt12load")?.call(withArguments: [pre])
+        guard jsError == nil, ok?.toBool() == true else {
+            note("Löser übersetzen: " + (jsError ?? "keine Funktionen"))
+            return false
+        }
+        compiledPath = path
+        note(String(format: "Löser übersetzt: %.1f s", Date().timeIntervalSince(started)))
+        return true
+    }
+
+    /// nil = not possible (no preprocessed player yet, or an error): then the solver's normal way is used.
+    private func solveCompiled(_ ctx: JSContext, n: [String], sig: [String]) -> (n: [String: String], sig: [String: String])? {
+        guard compileIfNeeded(ctx), let solveFn = ctx.objectForKeyedSubscript("__yt12solve") else { return nil }
+        var jsError: String?
+        ctx.exceptionHandler = { _, ex in jsError = ex?.toString() }
+        var out: (n: [String: String], sig: [String: String]) = ([:], [:])
+        for (type, list) in [("n", n), ("sig", sig)] where !list.isEmpty {
+            let r = solveFn.call(withArguments: [type, list])
+            guard jsError == nil, let dict = r?.toDictionary() else {
+                note("Löser (\(type)): " + (jsError ?? "keine Antwort"))
+                return nil
+            }
+            for (k, v) in dict {
+                guard let key = k as? String, let val = v as? String else { continue }
+                if type == "n" { out.n[key] = val } else { out.sig[key] = val }
+            }
+        }
+        return out
+    }
+
+    /// Compiles the solver in the background (app start), so the first video over ③/② does not wait for it.
+    func warmUp() {
+        prepare { r in
+            guard case .success = r else { return }
+            self.queue.async {
+                // first run ever: the solver's own way creates the preprocessed player (result itself is unimportant)
+                if self.preprocessed == nil { _ = self.solveNow(n: ["AAAAAAAAAAAAAAA"], sig: []) }
+                if let ctx = self.context { _ = self.compileIfNeeded(ctx) }
+            }
+        }
+    }
 
     // MARK: Solving
 
@@ -165,6 +232,8 @@ final class Decipher {
         guard let ctx = context, let fn = ctx.objectForKeyedSubscript("jsc"), !fn.isUndefined else {
             return .failure(Decipher.err("Löser-Funktion fehlt."))
         }
+        if n.isEmpty && sig.isEmpty { return .success((n: [:], sig: [:])) }
+        if let fast = solveCompiled(ctx, n: n, sig: sig) { return .success(fast) }
         var requests: [[String: Any]] = []
         if !n.isEmpty { requests.append(["type": "n", "challenges": n]) }
         if !sig.isEmpty { requests.append(["type": "sig", "challenges": sig]) }

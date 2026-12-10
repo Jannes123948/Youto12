@@ -16,6 +16,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         wentToBackground = nil
         // ③ needs BotGuard (hidden web view) and the TV player script: prepare both before the first video
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { InnerTube.shared.warmUpPoToken() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { SubscriptionsViewController.syncFromYouTube() }
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {

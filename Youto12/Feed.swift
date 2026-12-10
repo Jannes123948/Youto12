@@ -46,6 +46,10 @@ extension UIViewController {
                 self?.openChannel(id: id, name: v.author ?? "")
             })
         }
+        entries.append(MenuEntry(Downloads.shared.buttonText(v.videoId).replacingOccurrences(of: "⬇ ", with: ""), icon: "⬇") { [weak self] in
+            // after the sheet has closed
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.showDownloadMenu(v) }
+        })
         entries.append(MenuEntry("Teilen", icon: "↗︎") { [weak self] in
             guard let self = self, let url = v.shareURL else { return }
             let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)

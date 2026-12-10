@@ -241,6 +241,40 @@ enum Icons {
         stroke(p, 2)
     }
 
+    /// Search history entry
+    static let clock: UIImage = make {
+        stroke(UIBezierPath(ovalIn: CGRect(x: 3.5, y: 3.5, width: 19, height: 19)), 2)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 13, y: 8))
+        p.addLine(to: CGPoint(x: 13, y: 13))
+        p.addLine(to: CGPoint(x: 17, y: 15.5))
+        stroke(p, 2)
+    }
+
+    /// Put a suggestion into the search field (arrow to the top left, like on YouTube)
+    static let arrowUpLeft: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 20, y: 20))
+        p.addLine(to: CGPoint(x: 7, y: 7))
+        p.move(to: CGPoint(x: 7, y: 16))
+        p.addLine(to: CGPoint(x: 7, y: 7))
+        p.addLine(to: CGPoint(x: 16, y: 7))
+        stroke(p, 2.2)
+    }
+
+    /// Download: arrow down onto a line
+    static let download: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 13, y: 4))
+        p.addLine(to: CGPoint(x: 13, y: 17))
+        p.move(to: CGPoint(x: 7.5, y: 11.5))
+        p.addLine(to: CGPoint(x: 13, y: 17))
+        p.addLine(to: CGPoint(x: 18.5, y: 11.5))
+        p.move(to: CGPoint(x: 5, y: 22))
+        p.addLine(to: CGPoint(x: 21, y: 22))
+        stroke(p, 2.2)
+    }
+
     /// Menu symbol for the short text codes used in `MenuEntry.icon`
     static func menu(_ code: String) -> UIImage? {
         switch code {
@@ -252,6 +286,8 @@ enum Icons {
         case "🔊": return audio
         case "↗︎", "↗": return share
         case "👤": return person
+        case "⬇": return download
+        case "✕": return close
         default: return nil
         }
     }

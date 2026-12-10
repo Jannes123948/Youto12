@@ -313,6 +313,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
 
     private func observePlayer() {
         player.actionAtItemEnd = .none
+        player.appliesMediaSelectionCriteriaAutomatically = false
         // Spinner bis das Bild wirklich läuft
         playingObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
             guard p.timeControlStatus == .playing else { return }
@@ -519,26 +520,11 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             finish(.success([]))
             return
         }
-        let group = DispatchGroup()
-        var all: [Video] = []
-        var lastError: Error?
-        for s in subs {
-            group.enter()
-            InnerTube.shared.feed(s.authorId) { r in
-                switch r {
-                case .success(let list):
-                    all += list.filter { $0.isShort == true }
-                case .failure(let e):
-                    lastError = e
-                }
-                group.leave()
-            }
-        }
-        group.notify(queue: .main) {
-            if all.isEmpty, let e = lastError {
-                finish(.failure(e))
+        InnerTube.shared.feeds(subs) { all, failed in
+            if all.isEmpty && !failed.isEmpty {
+                finish(.failure(APIError.message("Feeds nicht erreichbar (\(failed.count) Kanäle).")))
             } else {
-                finish(.success(all.sorted { ($0.published ?? 0) > ($1.published ?? 0) }))
+                finish(.success(all.filter { $0.isShort == true }.sorted { ($0.published ?? 0) > ($1.published ?? 0) }))
             }
         }
     }
@@ -729,6 +715,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         let p = AVPlayer()
         p.actionAtItemEnd = .none
         p.automaticallyWaitsToMinimizeStalling = true
+        p.appliesMediaSelectionCriteriaAutomatically = false
         p.replaceCurrentItem(with: item)
         ready[key] = Ready(player: p, loader: hlsLoader, details: d, made: Date())
         if let cell = visibleCell(j) {
@@ -760,6 +747,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             if it.status == .readyToPlay {
                 DispatchQueue.main.async {
                     guard let self = self, gen == self.generation, self.player.currentItem === it else { return }
+                    if i < self.items.count { AudioTracks.applyPreference(to: it, videoId: self.items[i].videoId) }
                     self.updateAudioButton()
                 }
                 return
@@ -805,20 +793,19 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     private func chooseAudio() {
-        guard let item = player.currentItem, let g = audioGroup(item) else { return }
+        guard let item = player.currentItem, let g = audioGroup(item), current >= 0, current < items.count else { return }
+        let id = items[current].videoId
         let cur = item.currentMediaSelection.selectedMediaOption(in: g)
         let list = g.options.map { o in
             MenuEntry(o.displayName, checked: o == cur) { [weak self] in
                 item.select(o, in: g)
-                Settings.audioLanguage = AudioTracks.preferenceCode(
-                    language: o.extendedLanguageTag ?? o.locale?.languageCode, displayName: o.displayName)
-                // preloaded Shorts were built with the old choice
-                self?.prepared = [:]
-                self?.dropReady()
+                // only for this Short; the others follow the setting (Einstellungen → Sprache)
+                AudioTracks.setOverride(AudioTracks.preferenceCode(
+                    language: o.extendedLanguageTag ?? o.locale?.languageCode, displayName: o.displayName), for: id)
                 self?.updateAudioButton()
             }
         }
-        presentMenu(list, title: "Tonspur (gilt auch für die nächsten Videos)")
+        presentMenu(list, title: "Tonspur (nur für diesen Short)")
     }
 
     @objc private func togglePause() {

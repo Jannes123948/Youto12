@@ -38,7 +38,8 @@ final class HLSMaster {
         self.isPortrait = isPortrait
     }
 
-    convenience init?(text: String) {
+    /// `videoId`: for a language chosen in this one video (`AudioTracks.overrides`)
+    convenience init?(text: String, videoId: String? = nil) {
         guard text.hasPrefix("#EXTM3U") else { return nil }
         var header: [String] = []
         var variants: [Variant] = []
@@ -68,7 +69,7 @@ final class HLSMaster {
             i += 1
         }
         guard !variants.isEmpty else { return nil }
-        let lang = HLSMaster.pickLanguage(header: header, variants: variants)
+        let lang = HLSMaster.pickLanguage(header: header, variants: variants, pref: AudioTracks.preference(for: videoId))
         self.init(header: lang.header, variants: lang.variants, audioVariant: nil, media: [:], isPortrait: portrait)
         audioChoices = lang.choices
         audioCode = lang.code
@@ -127,7 +128,7 @@ final class HLSMaster {
     /// Several languages in YouTube's HLS: either one set of variants per language (each with its own audio
     /// group) → keep the preferred language only; or one audio group with several renditions → mark the preferred
     /// one DEFAULT (the others stay selectable under ⚙ → Tonspur). Preference as for the DASH tracks.
-    private static func pickLanguage(header: [String], variants: [Variant])
+    private static func pickLanguage(header: [String], variants: [Variant], pref: String)
         -> (header: [String], variants: [Variant], choices: [AudioChoice], code: String?) {
         var groups: [String: [(index: Int, tag: AudioTag?)]] = [:]
         for (i, l) in header.enumerated() where l.hasPrefix("#EXT-X-MEDIA:") && attribute(l, "TYPE") == "AUDIO" {
@@ -145,7 +146,7 @@ final class HLSMaster {
         let all = vtags.compactMap { $0 }
         let plain = all.filter { !$0.extra }
         let pool = plain.isEmpty ? all : plain
-        let rank: (AudioTag) -> Int = { AudioTracks.score(lang: $0.lang, kind: $0.kind) }
+        let rank: (AudioTag) -> Int = { AudioTracks.score(lang: $0.lang, kind: $0.kind, pref: pref) }
         let code: (AudioTag) -> String = { $0.kind == "original" ? "original" : ($0.lang.components(separatedBy: "-").first ?? $0.lang) }
         let langs = Set(pool.map { $0.lang.lowercased() })
         if langs.count > 1, let best = pool.min(by: { rank($0) < rank($1) }) {
@@ -334,8 +335,37 @@ enum AudioTracks {
     /// Set by the app from `Settings.audioLanguage`.
     static var preference = "auto"
 
+    /// Language chosen inside one video (⚙ → Tonspur, Shorts "Ton"): only for that video (0.2.4, user wish);
+    /// all others follow the setting. Kept on the device (newest 300).
+    private static let lock = NSLock()
+    private static var overrides: [String: String] = UserDefaults.standard.dictionary(forKey: "audioOverrides") as? [String: String] ?? [:]
+    private static var overrideOrder: [String] = UserDefaults.standard.stringArray(forKey: "audioOverrideOrder") ?? []
+
+    static func preference(for videoId: String?) -> String {
+        guard let id = videoId else { return preference }
+        lock.lock()
+        defer { lock.unlock() }
+        return overrides[id] ?? preference
+    }
+
+    static func setOverride(_ code: String, for videoId: String) {
+        lock.lock()
+        overrides[videoId] = code
+        overrideOrder.removeAll { $0 == videoId }
+        overrideOrder.append(videoId)
+        if overrideOrder.count > 300 {
+            for old in overrideOrder.prefix(overrideOrder.count - 300) { overrides[old] = nil }
+            overrideOrder.removeFirst(overrideOrder.count - 300)
+        }
+        let o = overrides, order = overrideOrder
+        lock.unlock()
+        UserDefaults.standard.set(o, forKey: "audioOverrides")
+        UserDefaults.standard.set(order, forKey: "audioOverrideOrder")
+    }
+
     /// One track per language, without drc/voice-boost variants, at most 4 (preferred first).
-    static func pick(_ audios: [DashFormat]) -> [DashFormat] {
+    static func pick(_ audios: [DashFormat], videoId: String? = nil) -> [DashFormat] {
+        let pref = preference(for: videoId)
         let plain = audios.filter { !$0.isAudioVariant }
         let source = plain.isEmpty ? audios : plain
         var best: [String: DashFormat] = [:]
@@ -344,18 +374,18 @@ enum AudioTracks {
             if let o = best[k], o.bitrate >= a.bitrate { continue }
             best[k] = a
         }
-        let sorted = best.values.sorted { (score($0), -$0.bitrate) < (score($1), -$1.bitrate) }
+        let sorted = best.values.sorted { (score($0, pref), -$0.bitrate) < (score($1, pref), -$1.bitrate) }
         return Array(sorted.prefix(4))
     }
 
-    private static func score(_ f: DashFormat) -> Int {
-        return score(lang: f.language ?? "", kind: f.audioKind ?? "")
+    private static func score(_ f: DashFormat, _ pref: String) -> Int {
+        return score(lang: f.language ?? "", kind: f.audioKind ?? "", pref: pref)
     }
 
     /// 0 = best. "auto" = like YouTube for a German user: German (also AI dubbing) if there is one, else the original.
-    static func score(lang rawLang: String, kind: String) -> Int {
+    static func score(lang rawLang: String, kind: String, pref rawPref: String? = nil) -> Int {
         let lang = rawLang.lowercased()
-        let pref = preference.lowercased()
+        let pref = (rawPref ?? preference).lowercased()
         switch pref {
         case "original":
             if kind == "original" { return 0 }
@@ -370,6 +400,22 @@ enum AudioTracks {
         if lang == "en" || lang.hasPrefix("en-") { return 4 }
         if lang.isEmpty { return 5 }
         return 9
+    }
+
+    /// Selects the preferred audio track in a loaded item (0.2.4: AVPlayer otherwise picked the iPhone's system
+    /// language by itself, e.g. the German dub although "Original" was set). Call when the item is ready.
+    static func applyPreference(to item: AVPlayerItem, videoId: String?) {
+        let pref = preference(for: videoId)
+        guard let g = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible), g.options.count > 1 else { return }
+        func rank(_ o: AVMediaSelectionOption) -> Int {
+            let lang = o.extendedLanguageTag ?? o.locale?.languageCode ?? ""
+            let name = o.displayName.lowercased()
+            let kind = name.contains("original") ? "original"
+                : (name.contains("ki") || name.contains("auto") ? "dubbed-auto" : "")
+            return score(lang: lang, kind: kind, pref: pref)
+        }
+        guard let best = g.options.min(by: { rank($0) < rank($1) }) else { return }
+        if item.currentMediaSelection.selectedMediaOption(in: g) != best { item.select(best, in: g) }
     }
 
     /// Code to remember when the user picks a track ("original" for the original, otherwise the language)
@@ -390,7 +436,7 @@ enum DashHLS {
         let proxy = LocalProxy.shared.baseURL
         let videos = formats.filter { !$0.isAudio && $0.codecs.hasPrefix("avc1") }
         // several languages (dubs): one EXT-X-MEDIA per track, the preferred one first and DEFAULT
-        let tracks = AudioTracks.pick(formats.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") })
+        let tracks = AudioTracks.pick(formats.filter { $0.isAudio && $0.codecs.hasPrefix("mp4a") }, videoId: videoId)
         guard let a = tracks.first, !videos.isEmpty else {
             done(nil)
             return

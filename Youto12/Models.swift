@@ -79,6 +79,8 @@ struct VideoDetails {
     var captions: [CaptionTrack] = []
     /// Which stream path is used (for the stream info)
     var sourceName = ""
+    /// Played from a download (file in `muxedURL`): its quality, e.g. "720p"
+    var offlineLabel: String?
 
     init(video: Video) {
         self.video = video

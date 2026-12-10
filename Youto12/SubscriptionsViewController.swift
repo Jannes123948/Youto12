@@ -20,9 +20,11 @@ final class SubscriptionsViewController: VideoListViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if !showChannels && feedIds != subs.map({ $0.authorId }) { reload() }
+        SubscriptionsViewController.syncFromYouTube()
     }
 
     @objc private func segmentChanged() {
+        failedNote = nil
         if showChannels {
             table.reloadData()
             updateChannelMessage()
@@ -65,32 +67,49 @@ final class SubscriptionsViewController: VideoListViewController {
             done(.success([]))
             return
         }
-        let group = DispatchGroup()
-        var all: [Video] = []
-        var lastError: Error?
-        for ch in list {
-            group.enter()
-            InnerTube.shared.feed(ch.authorId) { r in
-                switch r {
-                case .success(let list):
-                    for original in list where original.isShort != true {
-                        var v = original
-                        if v.author == nil { v.author = ch.author }
-                        if v.authorId == nil { v.authorId = ch.authorId }
-                        all.append(v)
-                    }
-                case .failure(let e):
-                    lastError = e
-                }
-                group.leave()
+        InnerTube.shared.feeds(list) { [weak self] all, failed in
+            if all.isEmpty && !failed.isEmpty {
+                done(.failure(APIError.message("Feeds nicht erreichbar (\(failed.count) Kanäle).")))
+                return
+            }
+            self?.failedNote = failed.isEmpty ? nil
+                : "\(failed.count) von \(list.count) Kanälen nicht geladen: " + failed.prefix(5).joined(separator: ", ")
+                    + (failed.count > 5 ? " …" : "") + " (nach unten ziehen = erneut versuchen)"
+            done(.success(all.filter { $0.isShort != true }.sorted { ($0.published ?? 0) > ($1.published ?? 0) }))
+        }
+    }
+
+    /// Shown above the list when some channels could not be loaded
+    private var failedNote: String? {
+        didSet {
+            guard failedNote != oldValue else { return }
+            if let t = failedNote {
+                let l = UILabel(frame: CGRect(x: 0, y: 0, width: table.bounds.width, height: 44))
+                l.text = t
+                l.numberOfLines = 2
+                l.font = UIFont.systemFont(ofSize: 12)
+                l.textColor = Theme.secondary
+                l.textAlignment = .center
+                table.tableHeaderView = l
+            } else {
+                table.tableHeaderView = nil
             }
         }
-        group.notify(queue: .main) {
-            if all.isEmpty, let e = lastError {
-                done(.failure(e))
-            } else {
-                done(.success(all.sorted { ($0.published ?? 0) > ($1.published ?? 0) }))
-            }
+    }
+
+    // MARK: Abgleich mit YouTube
+
+    /// Signed in: take over the channels subscribed on YouTube by themselves (adds only, at most every 6 h),
+    /// so the Abos list is complete without the manual import in the settings.
+    static func syncFromYouTube(force: Bool = false) {
+        guard Account.isLoggedIn else { return }
+        let key = "subsSyncedAt"
+        let last = UserDefaults.standard.double(forKey: key)
+        guard force || Date().timeIntervalSince1970 - last > 6 * 3600 else { return }
+        InnerTube.shared.subscribedChannels { r in
+            guard case .success(let list) = r, !list.isEmpty else { return }
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
+            Store.shared.addSubscriptions(list.map { ChannelRef(authorId: $0.authorId, author: $0.author, thumbnail: $0.thumbnail) })
         }
     }
 
