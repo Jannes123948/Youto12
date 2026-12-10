@@ -241,6 +241,14 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **Nach 0.2.5 (main, noch kein Release):** Video-Seite: ⌄/⚙ als runde Knöpfe im Video (wie Vollbild-⚙, Tippen
+  zeigt/versteckt, 3,5 s), Leiste darüber nur noch Statusleisten-Höhe. Downloads: `Settings.downloadSource`
+  (Automatisch = VR → Pi → ③ → Android; Namen = `StreamSource`-Titel), ③ = `HLSDownloads`
+  (AVAssetDownloadURLSession, Master über `LocalProxy.registerText` `/t/<name>`, Ergebnis .movpkg, `file = "hls:<Pfad
+  unter Home>"`); Test 12/2026: Musikvideo `lGQ-_Pd2Xo4` → VR LOGIN_REQUIRED, Android ohne itag 18, Android-DASH
+  403 ab ~16 MB auch mit frischen URLs. Warteschlange (`maxParallel = 1`, `order`, `moveToFront`, `startNow`,
+  „Sofort herunterladen“ = gemerkte Qualität sofort). `Downloads.Extra` (Beschreibung/Likes/Abos mitspeichern →
+  `DownloadItem.info`, offline in `InnerTube.player`). ⚙ → Wiederholen (`PlayerManager.repeatVideoId`).
 - **0.2.5**: ⋮ (rechts) auch in kompakten `VideoCell`-Zeilen (`onMore`, sonst versteckt) und auf `ShortCardCell`
   (`ShortsShelfCell.onMore(index)`); ⋮-Menü: Herunterladen, Kanal (de)abonnieren, Sprache nur für dieses Video
   (`AudioTracks.override/clearOverride`). Download-Symbol oben neben der Suche (`installDownloadIndicator` in
