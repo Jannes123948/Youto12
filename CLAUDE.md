@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), `v0.2.5` (aktuell, ⋮ überall rechts, Download-Symbol oben), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), `v0.2.5` (⋮ überall rechts, Download-Symbol oben), `v0.2.6` (aktuell, Download-Quelle/③-Downloads, Warteschlange, Wiederholen), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -241,7 +241,12 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
-- **Nach 0.2.5 (main, noch kein Release):** Video-Seite: ⌄/⚙ als runde Knöpfe im Video (wie Vollbild-⚙, Tippen
+- **Nach 0.2.6 (main, noch kein Release):**
+  - **Layout-Test** `layouttest.yml` (`gh workflow run layouttest.yml`, dann `gh run download <id> -n layout-shots`): Simulator-Build, Bildschirmfotos auf iPhone SE 3 (= iPhone-6-Größe) und iPhone 12 Pro: Startseite, Shorts (`-openTab 1`), Video (`-openVideo <id>`). Shorts und Wiedergabe scheitern dort an der Bot-Prüfung, das Layout ist trotzdem sichtbar.
+  - **Video-Seite:** bekommt von iOS **keine Safe Area** (Kind des Tab-Controllers, im Simulator 0 auf dem 12 Pro). Deshalb saß ⌄ in der Statusleiste. Jetzt nimmt sie die Höhe aus `window.safeAreaInsets`/`statusBarFrame`. ⌄ sitzt in einer Zeile über dem Video (`Layout.collapseGap/collapseHeight`), ⚙ im Video.
+  - **Start-Tab:** beim Start rot (`tabBar.tintColor` direkt gesetzt + erneute Auswahl in `viewDidAppear`).
+  - **Shorts:** Ton-Knopf immer sichtbar (AUTO/ORIG/Sprache). Menü: Original, Wie Einstellungen, Spuren.
+- **0.2.6:** Video-Seite: ⌄/⚙ als runde Knöpfe im Video (wie Vollbild-⚙, Tippen
   zeigt/versteckt, 3,5 s), Leiste darüber nur noch Statusleisten-Höhe. Downloads: `Settings.downloadSource`
   (Automatisch = VR → Pi → ③ → Android; Namen = `StreamSource`-Titel), ③ = `HLSDownloads`
   (AVAssetDownloadURLSession, Master über `LocalProxy.registerText` `/t/<name>`, Ergebnis .movpkg, `file = "hls:<Pfad
