@@ -397,10 +397,14 @@ extension InnerTube {
                   let start = master.ordered.first else {
                 return next("Liste HTTP \(code)")
             }
-            var targets: [(String, String)] = [("Start " + start.label, start.uri)]
-            if let l = Settings.lastQualityLabel, l != start.label, let v = master.variants.first(where: { $0.label == l }) {
-                targets.append((l, v.uri))
+            // every quality (YouTube sometimes refuses single ones, e.g. only 144p), and the sound
+            var targets: [(String, String)] = []
+            var seen = Set<String>()
+            for v in [start] + master.variants where !seen.contains(v.uri) {
+                seen.insert(v.uri)
+                targets.append((v.label, v.uri))
             }
+            let videoCount = targets.count
             let audios = master.header.filter { $0.hasPrefix("#EXT-X-MEDIA:") && HLSMaster.attribute($0, "TYPE") == "AUDIO" }
             if let a = audios.first(where: { HLSMaster.attribute($0, "DEFAULT") == "YES" }) ?? audios.first,
                let u = HLSMaster.attribute(a, "URI") {
@@ -409,20 +413,29 @@ extension InnerTube {
             let group = DispatchGroup()
             let lock = NSLock()
             var problems: [String] = []
-            for (what, uri) in targets {
+            var refused = Set<String>()
+            var soundRefused = false
+            for (i, (what, uri)) in targets.enumerated() {
                 guard let u = URL(string: uri, relativeTo: url) else { continue }
                 group.enter()
                 self.checkMediaList(u) { problem in
                     if let p = problem {
                         lock.lock()
                         problems.append(what + " " + p)
+                        if i < videoCount { refused.insert(uri) } else { soundRefused = true }
                         lock.unlock()
                     }
                     group.leave()
                 }
             }
             group.notify(queue: .global()) {
-                if problems.isEmpty { done((url, master, name), tried) } else { next(problems.joined(separator: ", ")) }
+                if soundRefused || refused.count >= videoCount {
+                    return next(problems.joined(separator: ", "))
+                }
+                if refused.isEmpty { return done((url, master, name), tried) }
+                // play with the qualities that work
+                master.dropVariants(uris: refused)
+                done((url, master, name + " (abgelehnt: " + problems.joined(separator: ", ") + ")"), tried)
             }
         }.resume()
     }

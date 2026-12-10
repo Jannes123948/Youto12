@@ -14,7 +14,15 @@ final class HLSMaster {
     }
 
     let header: [String]
-    let variants: [Variant]
+    private(set) var variants: [Variant]
+
+    /// ③: removes qualities whose segments YouTube refuses (seen 12/2026: only 144p → 403, the rest played)
+    func dropVariants(uris: Set<String>) {
+        let kept = variants.filter { !uris.contains($0.uri) }
+        guard !kept.isEmpty else { return }
+        variants = kept
+        if let s = startLabel, !variants.contains(where: { $0.label == s }) { startLabel = nil }
+    }
     /// Audio-only variant (only for the self-built DASH master).
     let audioVariant: Variant?
     /// Additional playlists served via `HLSLoader` (key = file name in the URL).
