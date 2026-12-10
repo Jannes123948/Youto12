@@ -795,6 +795,13 @@ final class InnerTube {
             d.muxedURL = Downloads.shared.fileURL(item)
             d.offlineLabel = item.label
             d.sourceName = "Heruntergeladen (\(item.label), offline)"
+            if let i = item.info {
+                d.description = i.description ?? ""
+                d.likeText = i.likeText
+                d.subText = i.subText
+                d.dateText = i.dateText
+                d.authorThumb = i.authorThumb
+            }
             return DispatchQueue.main.async { done(.success(d)) }
         }
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]

@@ -14,6 +14,16 @@ struct DownloadItem: Codable {
     var file: String
     var bytes: Int64
     var date: TimeInterval
+    /// saved along (switches at the bottom of the quality choice), shown offline on the video page
+    var info: OfflineInfo? = nil
+}
+
+struct OfflineInfo: Codable {
+    var description: String?
+    var likeText: String?
+    var subText: String?
+    var dateText: String?
+    var authorThumb: String?
 }
 
 /// Downloads videos for offline playback (since 0.2.4).
@@ -41,6 +51,22 @@ final class Downloads {
     static let hlsClient = "WEB_HLS"
     /// downloads at the same time; the others wait in the queue (order = priority)
     static let maxParallel = 1
+
+    /// What is saved along with the video (default: everything)
+    enum Extra: String, CaseIterable {
+        case description = "dlDescription", likes = "dlLikes", subs = "dlSubs"
+        var title: String {
+            switch self {
+            case .description: return "Beschreibung mitspeichern"
+            case .likes: return "Likes mitspeichern"
+            case .subs: return "Abos (Kanal) mitspeichern"
+            }
+        }
+        var on: Bool {
+            get { return UserDefaults.standard.object(forKey: rawValue) as? Bool ?? true }
+            nonmutating set { UserDefaults.standard.set(newValue, forKey: rawValue) }
+        }
+    }
 
     struct Active {
         let video: Video
@@ -305,6 +331,24 @@ final class Downloads {
 
     private func work(_ video: Video, _ d: VideoDetails, client: String, choice: Choice) {
         let id = video.videoId
+        // description, likes, subscribers: loaded meanwhile, saved with the video
+        let wantDesc = Extra.description.on, wantLikes = Extra.likes.on, wantSubs = Extra.subs.on
+        var info = OfflineInfo()
+        if wantDesc { info.description = d.description }
+        let infoGroup = DispatchGroup()
+        if wantLikes || wantSubs {
+            infoGroup.enter()
+            InnerTube.shared.next(id) { r in
+                DispatchQueue.main.async {
+                    if case .success(let n) = r {
+                        if wantLikes { info.likeText = n.likeText }
+                        if wantSubs { info.subText = n.subText; info.authorThumb = n.ownerThumb }
+                        info.dateText = n.dateText
+                    }
+                    infoGroup.leave()
+                }
+            }
+        }
         // a little more time when the app goes to the background meanwhile
         var task = UIBackgroundTaskIdentifier.invalid
         task = UIApplication.shared.beginBackgroundTask(withName: "download") {
@@ -312,13 +356,14 @@ final class Downloads {
             task = .invalid
         }
         run(video, choice, client: client) { result in
-            DispatchQueue.main.async {
+            infoGroup.notify(queue: .main) {
                 if self.isCancelled(id) || self.active[id] == nil {
                     // cancelled meanwhile: throw away what came
                     if case .success(let item) = result { try? FileManager.default.removeItem(at: self.fileURL(item)) }
                 } else {
                     switch result {
-                    case .success(let item):
+                    case .success(var item):
+                        if wantDesc || wantLikes || wantSubs { item.info = info }
                         self.active[id] = nil
                         self.order.removeAll { $0 == id }
                         self.items.removeAll { $0.video.videoId == id }
@@ -586,32 +631,45 @@ extension UIViewController {
                     a.addAction(UIAlertAction(title: "OK", style: .default, handler: nil))
                     self.present(a, animated: true, completion: nil)
                 case .success(let (d, client, list)):
-                    let remembered = UserDefaults.standard.string(forKey: "downloadQuality")
-                    let busy = !dl.active.isEmpty
-                    let source = client == Downloads.hlsClient ? StreamSource.potoken.title
-                        : client == "SERVER" ? StreamSource.server.title
-                        : client == "ANDROID_VR" ? StreamSource.vr.title : "Android (MP4)"
-                    var entries: [MenuEntry] = []
-                    // one tap: the remembered quality (or the best up to 720p), right away, past the queue
-                    let quick = list.first { $0.label == remembered }
-                        ?? list.first { !$0.isAudioOnly && (Int($0.label.prefix { $0.isNumber }) ?? 0) <= 720 }
-                        ?? list[0]
-                    entries.append(MenuEntry("Sofort herunterladen (\(quick.label))", icon: "⚡",
-                                             detail: "ca. " + ByteCountFormatter.string(fromByteCount: quick.bytes, countStyle: .file)) {
-                        UserDefaults.standard.set(quick.label, forKey: "downloadQuality")
-                        dl.start(v, d, client: client, choice: quick, now: true)
-                    })
-                    for c in list {
-                        entries.append(MenuEntry(c.label, icon: "⬇", detail: "ca. " + ByteCountFormatter.string(fromByteCount: c.bytes, countStyle: .file),
-                                                 checked: c.label == remembered) {
-                            UserDefaults.standard.set(c.label, forKey: "downloadQuality")
-                            dl.start(v, d, client: client, choice: c)
-                        })
-                    }
-                    self.presentMenu(entries, title: (busy ? "In die Warteschlange – " : "Herunterladen – ") + "Auflösung wählen (\(source))")
+                    self.presentDownloadChoices(v, d, client: client, list)
                 }
             }
         }
+    }
+
+    /// Quality list with sizes; at the bottom the switches for what is saved along
+    func presentDownloadChoices(_ v: Video, _ d: VideoDetails, client: String, _ list: [Downloads.Choice]) {
+        let dl = Downloads.shared
+        let remembered = UserDefaults.standard.string(forKey: "downloadQuality")
+        let busy = !dl.active.isEmpty
+        let source = client == Downloads.hlsClient ? StreamSource.potoken.title
+            : client == "SERVER" ? StreamSource.server.title
+            : client == "ANDROID_VR" ? StreamSource.vr.title : "Android (MP4)"
+        var entries: [MenuEntry] = []
+        // one tap: the remembered quality (or the best up to 720p), right away, past the queue
+        let quick = list.first { $0.label == remembered }
+            ?? list.first { !$0.isAudioOnly && (Int($0.label.prefix { $0.isNumber }) ?? 0) <= 720 }
+            ?? list[0]
+        entries.append(MenuEntry("Sofort herunterladen (\(quick.label))", icon: "⚡",
+                                 detail: "ca. " + ByteCountFormatter.string(fromByteCount: quick.bytes, countStyle: .file)) {
+            UserDefaults.standard.set(quick.label, forKey: "downloadQuality")
+            dl.start(v, d, client: client, choice: quick, now: true)
+        })
+        for c in list {
+            entries.append(MenuEntry(c.label, icon: "⬇", detail: "ca. " + ByteCountFormatter.string(fromByteCount: c.bytes, countStyle: .file),
+                                     checked: c.label == remembered) {
+                UserDefaults.standard.set(c.label, forKey: "downloadQuality")
+                dl.start(v, d, client: client, choice: c)
+            })
+        }
+        for x in Downloads.Extra.allCases {
+            let on = x.on
+            entries.append(MenuEntry(x.title, checked: on) { [weak self] in
+                x.on = !on
+                self?.presentDownloadChoices(v, d, client: client, list)
+            })
+        }
+        self.presentMenu(entries, title: (busy ? "In die Warteschlange – " : "Herunterladen – ") + "Auflösung wählen (\(source))")
     }
 }
 
