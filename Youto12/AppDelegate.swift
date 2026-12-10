@@ -4,10 +4,22 @@ import AVFoundation
 @UIApplicationMain
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
+    private var wentToBackground: Date?
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         ServerCheck.refresh()           // at home or on the way? (Automatisch: Pi or web player)
         LocalProxy.shared.checkAlive()  // Shorts preloading and own HLS need it
+        // back after more than 10 minutes = like a new start: new videos on the start page and in Shorts
+        if let t = wentToBackground, Date().timeIntervalSince(t) > 600 {
+            NotificationCenter.default.post(name: .feedRefresh, object: nil, userInfo: ["now": true])
+        }
+        wentToBackground = nil
+        // ③ needs BotGuard (hidden web view) and the TV player script: prepare both before the first video
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { InnerTube.shared.warmUpPoToken() }
+    }
+
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        wentToBackground = Date()
     }
 
     func application(_ application: UIApplication,
@@ -38,6 +50,23 @@ final class StableTabBar: UITabBar {
         if insets.bottom < bounds.height { cachedInsets = insets }
         return cachedInsets
     }
+
+    /// iOS 12 also squeezes the buttons together to the left now and then (wrong width while laying out,
+    /// e.g. after the mini player changed the safe area). Spread them evenly over the whole width every time.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let buttons = subviews.filter { String(describing: type(of: $0)) == "UITabBarButton" }
+            .sorted { $0.frame.minX < $1.frame.minX }
+        guard !buttons.isEmpty, bounds.width > 0 else { return }
+        let left = cachedInsets.left, right = cachedInsets.right
+        let w = ((bounds.width - left - right) / CGFloat(buttons.count)).rounded(.down)
+        for (i, b) in buttons.enumerated() {
+            var f = b.frame
+            f.origin.x = left + CGFloat(i) * w
+            f.size.width = w
+            if b.frame != f { b.frame = f }
+        }
+    }
 }
 
 final class MainTabBarController: UITabBarController {
@@ -52,12 +81,15 @@ final class MainTabBarController: UITabBarController {
 
     private(set) var player: PlayerViewController?
     private var playerMini = false
+    /// The video page fills the screen (the lists behind it can be reloaded unnoticed)
+    var playerCoversLists: Bool { return player != nil && !playerMini }
     private let miniHeight: CGFloat = 60
 
     override func viewDidLoad() {
         super.viewDidLoad()
         MainTabBarController.shared = self
         tabBar.isTranslucent = false
+        tabBar.itemPositioning = .fill
         viewControllers = [
             nav(HomeViewController(), "Start", Icons.home),
             nav(ShortsViewController(), "Shorts", Icons.shorts),

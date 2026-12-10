@@ -81,6 +81,14 @@ final class BotGuard: NSObject, WKScriptMessageHandler {
         }
     }
 
+    /// Starts BotGuard (integrity token) in the background if it is not running, so the first token is quick.
+    func warmUp() {
+        DispatchQueue.main.async {
+            if self.integrityToken != nil && Date() < self.integrityExpires && self.web != nil { return }
+            self.enqueue { finish in self.ensureIntegrity { _ in finish() } }
+        }
+    }
+
     /// one job at a time (the web view holds a single BotGuard state)
     private func enqueue(_ job: @escaping (@escaping () -> Void) -> Void) {
         let run = { job { self.busy = false; if !self.queued.isEmpty { self.queued.removeFirst()() } } }

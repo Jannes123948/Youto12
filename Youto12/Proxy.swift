@@ -128,7 +128,14 @@ final class LocalProxy {
         let key = "\(videoId)-\(client)-\(track)".replacingOccurrences(of: "/", with: "_")
         lock.lock()
         streams[key] = Stream(url: url, videoId: videoId, client: client, itag: itag, track: track, isAudio: isAudio)
-        if streams.count > 400 { streams = streams.filter { $0.value.videoId == videoId } }
+        touch(videoId)
+        // Up to 0.2.2 only the newest video was kept here: after ~50 Shorts the prepared next Shorts
+        // (and a paused video) lost their tracks → 404 → Shorts fell back to a source that cannot be preloaded.
+        if streams.count > 400 {
+            let keep = Set(recent.suffix(20))
+            streams = streams.filter { keep.contains($0.value.videoId) }
+            recent = Array(recent.suffix(20))
+        }
         lock.unlock()
         return key
     }
@@ -136,7 +143,19 @@ final class LocalProxy {
     private func stream(_ key: String) -> Stream? {
         lock.lock()
         defer { lock.unlock() }
-        return streams[key]
+        if let s = streams[key] {
+            if recent.last != s.videoId { touch(s.videoId) }
+            return s
+        }
+        return nil
+    }
+
+    /// Videos by last use (newest last); call with `lock` held
+    private var recent: [String] = []
+    private func touch(_ videoId: String) {
+        if let i = recent.lastIndex(of: videoId) { recent.remove(at: i) }
+        recent.append(videoId)
+        if recent.count > 200 { recent.removeFirst(recent.count - 200) }
     }
 
     // MARK: Preloading

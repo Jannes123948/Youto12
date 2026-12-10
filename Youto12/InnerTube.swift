@@ -621,9 +621,12 @@ final class InnerTube {
     /// „Für dich“: ähnliche Videos zu den zuletzt angesehenen Videos (ohne Konto).
     func forYou(done: @escaping (Result<[Video], Error>) -> Void) {
         let history = Store.shared.history
-        let seeds = history.filter { $0.video.isShort != true }.prefix(4).map { $0.video.videoId }
+        // the newest one plus 3 random ones of the last 15 (always the same 4 gave the same list every start)
+        let recent = history.filter { $0.video.isShort != true }.prefix(15).map { $0.video.videoId }
+        let seeds = Array(recent.prefix(1) + recent.dropFirst().shuffled().prefix(3))
         if seeds.isEmpty {
-            popular("Musik", continuation: nil) { r in done(r.map { $0.videos }) }
+            popular(["Musik", "Gaming", "Comedy", "Sport", "Wissenschaft"].randomElement() ?? "Musik",
+                    continuation: nil) { r in done(r.map { $0.videos }) }
             return
         }
         let watched = Set(history.map { $0.video.videoId })

@@ -193,7 +193,7 @@ final class ShortCell: UICollectionViewCell {
 final class ShortsViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     private enum Mode { case feed, fixed }
 
-    private static let topics = ["shorts", "lustig", "tiere", "musik", "gaming", "fußball", "kochen", "comedy",
+    static let topics = ["shorts", "lustig", "tiere", "musik", "gaming", "fußball", "kochen", "comedy",
                                  "lifehacks", "autos", "kunst", "tanzen"]
 
     private let mode: Mode
@@ -202,7 +202,10 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     private var collection: UICollectionView!
     private var items: [Video] = []
     private var startIndex = 0
-    private let player = AVPlayer()
+    /// Player of the current Short. Swapped for an already buffered one when the next Short was prepared.
+    private var player = AVPlayer() {
+        didSet { observePlayer() }
+    }
     private var loader: HLSLoader?
     private var current = -1
     private var generation = 0
@@ -230,6 +233,18 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     }
     private var workingStepSince = Date()
     private static let preloadCount = 4
+    /// The next Shorts that already have their own paused, buffering player (first picture visible while swiping)
+    private struct Ready {
+        let player: AVPlayer
+        let loader: HLSLoader?
+        let details: VideoDetails
+        let made: Date
+    }
+    private var ready: [String: Ready] = [:]
+    private static let readyCount = 2
+    /// Topics in random order (new order every time the feed is loaded fresh)
+    private var topicOrder = ShortsViewController.topics.shuffled()
+    private var refreshPending = false
 
     init() {
         mode = .feed
@@ -278,17 +293,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         ])
         collection.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(togglePause)))
 
-        player.actionAtItemEnd = .none
-        // Spinner bis das Bild wirklich läuft
-        playingObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
-            guard p.timeControlStatus == .playing else { return }
-            DispatchQueue.main.async {
-                guard let self = self, self.current >= 0 else { return }
-                let cell = self.visibleCell(self.current)
-                cell?.setLoading(false)
-                cell?.showMessage(nil)
-            }
-        }
+        observePlayer()
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil,
                                                              queue: .main) { [weak self] n in
             guard let self = self, let item = n.object as? AVPlayerItem, item == self.player.currentItem else { return }
@@ -301,7 +306,32 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             seg.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
             navigationItem.titleView = seg
             NotificationCenter.default.addObserver(self, selector: #selector(segmentChanged), name: .accountChanged, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(feedRefresh(_:)), name: .feedRefresh, object: nil)
             loadFeed(reset: true)
+        }
+    }
+
+    private func observePlayer() {
+        player.actionAtItemEnd = .none
+        // Spinner bis das Bild wirklich läuft
+        playingObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+            guard p.timeControlStatus == .playing else { return }
+            DispatchQueue.main.async {
+                guard let self = self, self.current >= 0, p === self.player else { return }
+                let cell = self.visibleCell(self.current)
+                cell?.setLoading(false)
+                cell?.showMessage(nil)
+            }
+        }
+    }
+
+    /// After a long break or a long video: new Shorts (while watching Shorts only when asked to do it right away)
+    @objc private func feedRefresh(_ n: Notification) {
+        if (n.userInfo?["now"] as? Bool) == true || !isVisible {
+            refreshPending = false
+            if seg.selectedSegmentIndex == 0 { loadFeed(reset: true) }
+        } else {
+            refreshPending = true
         }
     }
 
@@ -322,6 +352,12 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         isVisible = true
         PlayerManager.shared.player.pause()
         NotificationCenter.default.post(name: .pauseMainPlayer, object: nil)
+        if refreshPending && mode == .feed && seg.selectedSegmentIndex == 0 {
+            refreshPending = false
+            loadFeed(reset: true)
+            return
+        }
+        if current >= 0 { preload(after: current) }
         if mode == .fixed && current < 0 && !items.isEmpty {
             collection.layoutIfNeeded()
             let i = min(startIndex, items.count - 1)
@@ -339,9 +375,22 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         super.viewWillDisappear(animated)
         isVisible = false
         player.pause()
+        // the buffered players of the next Shorts are made again when the tab comes back (data stays prepared)
+        dropReady()
         if isMovingFromParent {
             player.replaceCurrentItem(with: nil)
             loader = nil
+        }
+    }
+
+    private func dropReady(except keep: Set<String> = []) {
+        for (k, r) in ready where !keep.contains(k) {
+            r.player.pause()
+            r.player.replaceCurrentItem(with: nil)
+            for case let c as ShortCell in collection.visibleCells where c.playerLayer.player === r.player {
+                c.playerLayer.player = nil
+            }
+            ready[k] = nil
         }
     }
 
@@ -370,8 +419,12 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             continuations = [:]
             homeContinuation = nil
             homeExhausted = false
+            topicOrder = ShortsViewController.topics.shuffled()
+            topicIndex = 0
             player.replaceCurrentItem(with: nil)
             loader = nil
+            dropReady()
+            prepared = [:]
             collection.reloadData()
             showMessage(nil, loading: true)
         }
@@ -383,7 +436,10 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             switch r {
             case .success(let new):
                 let known = Set(self.items.map { $0.videoId })
-                let add = new.filter { !known.contains($0.videoId) }
+                let unknown = new.filter { !known.contains($0.videoId) }
+                // Discover: Shorts already seen or watched are left out (unless there is nothing else);
+                // subscriptions stay sorted by date
+                let add = self.seg.selectedSegmentIndex == 0 ? Store.shared.fresh(unknown, dropSeen: true) : unknown
                 let wasEmpty = self.items.isEmpty
                 self.items += add
                 self.collection.reloadData()
@@ -444,7 +500,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     private func discoverTopic(_ finish: @escaping (Result<[Video], Error>) -> Void) {
-        let topic = ShortsViewController.topics[topicIndex % ShortsViewController.topics.count]
+        let topic = topicOrder[topicIndex % topicOrder.count]
         topicIndex += 1
         InnerTube.shared.search(topic, kind: .shorts, continuation: continuations[topic]) { [weak self] r in
             switch r {
@@ -501,10 +557,12 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         player.pause()
         player.replaceCurrentItem(with: nil)
         loader = nil
+        // only the old player leaves its cell; prepared players keep showing their first picture
         for case let c as ShortCell in collection.visibleCells {
-            c.playerLayer.player = nil
+            if c.playerLayer.player === player { c.playerLayer.player = nil }
             c.setPaused(false)
         }
+        if mode == .feed { Store.shared.markShown([items[i].videoId]) }
         visibleCell(i)?.setLoading(true)
         attemptLog = []
         // a fallback source (YouTube-HLS or MP4) cannot be preloaded: after a minute try the first one again
@@ -519,6 +577,17 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         let v = items[i]
         loadToken += 1
         let token = loadToken
+        let key = v.videoId + "#\(step)"
+        // already buffering in its own player: take that player over (starts at once)
+        if let r = ready.removeValue(forKey: key), let item = r.player.currentItem, item.status != .failed,
+           Date().timeIntervalSince(r.made) < 3 * 3600 {
+            prepared[key] = nil
+            item.preferredForwardBufferDuration = 0     // while playing: buffer as AVPlayer likes
+            player = r.player
+            loader = r.loader
+            started(i, gen: gen, step: step, d: r.details, item: item)
+            return
+        }
         // Kommt gar keine Antwort, nach 20 s die nächste Quelle versuchen
         let timeout = DispatchWorkItem { [weak self] in
             guard let self = self, gen == self.generation, token == self.loadToken else { return }
@@ -529,7 +598,6 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         let handler: (Result<VideoDetails, Error>) -> Void = { [weak self] r in
             timeout.cancel()
             guard let self = self, gen == self.generation, token == self.loadToken, i < self.items.count else { return }
-            let cell = self.visibleCell(i)
             switch r {
             case .success(let d):
                 if let m = d.master, m.startLabel == nil { m.preferStart(maxHeight: 720) }
@@ -541,28 +609,34 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
                 let (item, hlsLoader) = Streams.makeItem(o, d)
                 self.loader = hlsLoader
                 self.player.replaceCurrentItem(with: item)
-                cell?.setFill(d.master?.isPortrait ?? (v.isShort == true))
-                cell?.playerLayer.player = self.player
-                if self.isVisible { self.player.play() }
-                var h = self.items[i]
-                if h.author == nil { h.author = d.video.author }
-                if h.authorId == nil { h.authorId = d.video.authorId }
-                if h.title.isEmpty { h.title = d.video.title }
-                h.isShort = true
-                self.items[i] = h
-                cell?.configure(h, favorite: Store.shared.isFavorite(h.videoId))
-                if step == 0 { Store.shared.addHistory(h) }
-                self.watch(item, i: i, gen: gen, step: step, source: d.sourceName)
-                self.preload(after: i)
+                self.started(i, gen: gen, step: step, d: d, item: item)
             case .failure(let e):
                 self.tryNext(i, gen: gen, step: step, why: e.localizedDescription)
             }
         }
-        if let entry = prepared.removeValue(forKey: v.videoId + "#\(step)"), Date().timeIntervalSince(entry.0) < 3 * 3600 {
+        if let entry = prepared.removeValue(forKey: key), Date().timeIntervalSince(entry.0) < 3 * 3600 {
             DispatchQueue.main.async { handler(.success(entry.1)) }
         } else {
             ShortsViewController.fetch(v.videoId, step: step, done: handler)
         }
+    }
+
+    /// The current player has the item of Short `i`: show it, play, remember, prepare the next ones.
+    private func started(_ i: Int, gen: Int, step: Int, d: VideoDetails, item: AVPlayerItem) {
+        let cell = visibleCell(i)
+        cell?.setFill(d.master?.isPortrait ?? (items[i].isShort == true))
+        cell?.playerLayer.player = player
+        if isVisible { player.play() }
+        var h = items[i]
+        if h.author == nil { h.author = d.video.author }
+        if h.authorId == nil { h.authorId = d.video.authorId }
+        if h.title.isEmpty { h.title = d.video.title }
+        h.isShort = true
+        items[i] = h
+        cell?.configure(h, favorite: Store.shared.isFavorite(h.videoId))
+        if step == 0 { Store.shared.addHistory(h) }
+        watch(item, i: i, gen: gen, step: step, source: d.sourceName)
+        preload(after: i)
     }
 
     /// Order of the sources for Shorts. Step 0 = Android client with our own HLS through the local proxy:
@@ -599,29 +673,67 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         return false
     }
 
-    /// Loads the stream data of the next Shorts in advance (only Shorts, at most 4 ahead).
+    /// Loads the next Shorts in advance (at most 4 ahead): stream data + the first 10 s into the proxy's memory;
+    /// the next 2 also get their own paused player that buffers already and shows the first picture.
+    /// (Up to 0.2.2 only the data and the 10 s were ready – AVPlayer itself still started from zero after the swipe.)
     private func preload(after i: Int) {
+        guard i >= 0, i < items.count else { return }
         let keep = Set(items[max(0, i - 1)..<min(items.count, i + 1 + ShortsViewController.preloadCount)].map { $0.videoId })
-        prepared = prepared.filter { keep.contains(String($0.key.split(separator: "#").first ?? "")) }
-        guard i + 1 < items.count else { return }
+        prepared = prepared.filter { keep.contains(ShortsViewController.videoId(ofKey: $0.key)) }
+        let soon = Set(items[min(items.count, i + 1)..<min(items.count, i + 1 + ShortsViewController.readyCount)].map { $0.videoId })
+        dropReady(except: Set(ready.keys.filter { soon.contains(ShortsViewController.videoId(ofKey: $0)) }))
+        guard i + 1 < items.count, isVisible else { return }
         let step = workingStep
         for j in (i + 1)...min(i + ShortsViewController.preloadCount, items.count - 1) {
             let id = items[j].videoId
             let key = id + "#\(step)"
-            if prepared[key] != nil || preparing.contains(key) { continue }
+            if ready[key] != nil { continue }
+            if prepared[key] != nil {
+                if j <= i + ShortsViewController.readyCount { makeReady(key, at: j) }
+                continue
+            }
+            if preparing.contains(key) { continue }
             preparing.insert(key)
             ShortsViewController.fetch(id, step: step) { [weak self] r in
                 guard let self = self else { return }
                 self.preparing.remove(key)
-                if case .success(let d) = r, d.master != nil || d.muxedURL != nil {
-                    self.prepared[key] = (Date(), d)
-                    // load the first 10 seconds into memory already
-                    if let m = d.master {
-                        m.preferStart(maxHeight: 720)
-                        LocalProxy.shared.preload(m.firstSegmentURLs(seconds: 10))
-                    }
+                guard case .success(let d) = r, d.master != nil || d.muxedURL != nil || d.hlsURL != nil else { return }
+                // load the first 10 seconds into memory already
+                if let m = d.master {
+                    m.preferStart(maxHeight: 720)
+                    LocalProxy.shared.preload(m.firstSegmentURLs(seconds: 10))
+                }
+                self.prepared[key] = (Date(), d)
+                // still one of the next two? then a buffering player right away
+                if self.isVisible, let jj = self.items.firstIndex(where: { $0.videoId == id }),
+                   jj > self.current, jj <= self.current + ShortsViewController.readyCount {
+                    self.makeReady(key, at: jj)
                 }
             }
+        }
+    }
+
+    private static func videoId(ofKey key: String) -> String {
+        return String(key.split(separator: "#").first ?? "")
+    }
+
+    /// Paused player for a prepared Short: AVPlayer loads and buffers its item while paused,
+    /// and the cell already shows the first picture during the swipe.
+    private func makeReady(_ key: String, at j: Int) {
+        guard ready[key] == nil, let d = prepared[key]?.1, j < items.count else { return }
+        let opts = Streams.options(for: d)
+        guard let o = opts.first(where: { !$0.audioOnly }) ?? opts.first else { return }
+        if let m = d.master, m.startLabel == nil { m.preferStart(maxHeight: 720) }
+        let (item, hlsLoader) = Streams.makeItem(o, d)
+        item.preferredForwardBufferDuration = 10
+        let p = AVPlayer()
+        p.actionAtItemEnd = .none
+        p.automaticallyWaitsToMinimizeStalling = true
+        p.replaceCurrentItem(with: item)
+        ready[key] = Ready(player: p, loader: hlsLoader, details: d, made: Date())
+        if let cell = visibleCell(j) {
+            cell.setFill(d.master?.isPortrait ?? (items[j].isShort == true))
+            cell.playerLayer.player = p
         }
     }
 
@@ -702,6 +814,7 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
                     language: o.extendedLanguageTag ?? o.locale?.languageCode, displayName: o.displayName)
                 // preloaded Shorts were built with the old choice
                 self?.prepared = [:]
+                self?.dropReady()
                 self?.updateAudioButton()
             }
         }
@@ -750,6 +863,9 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         cell.configure(v, favorite: Store.shared.isFavorite(v.videoId))
         if indexPath.item == current && player.currentItem != nil {
             cell.playerLayer.player = player
+        } else if let r = ready.first(where: { ShortsViewController.videoId(ofKey: $0.key) == v.videoId })?.value {
+            cell.setFill(r.details.master?.isPortrait ?? (v.isShort == true))
+            cell.playerLayer.player = r.player
         }
         cell.onFavorite = { [weak self, weak cell] in
             guard let self = self, indexPath.item < self.items.count else { return }

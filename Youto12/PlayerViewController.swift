@@ -43,6 +43,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private let subtitleLabel = PaddedLabel()
     private let table = UITableView(frame: .zero, style: .plain)
     private let miniBar = UIView()
+    /// Frosted background of the mini player (like the bars at the top): the list shows through blurred
+    private let miniBlur = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
     private let miniTitle = UILabel()
     private let miniAuthor = UILabel()
     private let miniPlay = UIButton(type: .system)
@@ -146,7 +148,10 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         view.addSubview(table)
 
         // Mini player
-        miniBar.backgroundColor = Theme.sheet
+        miniBlur.isHidden = true
+        miniBlur.isUserInteractionEnabled = false
+        view.insertSubview(miniBlur, at: 0)
+        miniBar.backgroundColor = .clear
         miniTitle.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
         miniTitle.textColor = .white
         miniAuthor.font = UIFont.systemFont(ofSize: 12)
@@ -211,6 +216,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             table.isHidden = true
             miniBar.isHidden = false
             miniProgress.isHidden = false
+            view.backgroundColor = .clear
+            miniBlur.isHidden = false
+            miniBlur.frame = view.bounds
             let vw = ((h - 2) * 16 / 9).rounded()
             videoBox.frame = CGRect(x: 0, y: 0, width: vw, height: h - 2)
             miniBar.frame = CGRect(x: vw, y: 0, width: w - vw, height: h - 2)
@@ -224,6 +232,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             table.isHidden = false
             miniBar.isHidden = true
             miniProgress.isHidden = true
+            view.backgroundColor = Theme.bg
+            miniBlur.isHidden = true
             topStrip.frame = CGRect(x: 0, y: 0, width: w, height: safe.top + stripHeight)
             collapseButton.frame = CGRect(x: 4 + safe.left, y: safe.top, width: 48, height: stripHeight)
             gearButton.frame = CGRect(x: w - 52 - safe.right, y: safe.top, width: 48, height: stripHeight)

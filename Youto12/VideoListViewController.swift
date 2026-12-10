@@ -18,6 +18,8 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
     var pagingEnabled: Bool { return false }
     var emptyMessage: String { return "Keine Videos gefunden." }
     var largeCells: Bool { return true }
+    /// Remember displayed videos so the next start shows other ones first (start page)
+    var tracksShown: Bool { return false }
 
     func fetch(page: Int, done: @escaping (Result<[Video], Error>) -> Void) {
         done(.success([]))
@@ -167,6 +169,7 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if tracksShown, let v = video(at: indexPath.row) { Store.shared.markShown([v.videoId]) }
         let total = self.tableView(tableView, numberOfRowsInSection: 0)
         if canLoadMore && !isLoading && indexPath.row >= total - 5 {
             load(reset: false)

@@ -16,6 +16,8 @@ final class Store {
         history = load([HistoryEntry].self, "history") ?? []
         favorites = load([Video].self, "favorites") ?? []
         searches = load([String].self, "searches") ?? []
+        shown = d.stringArray(forKey: "feedShown") ?? []
+        shownSet = Set(shown)
     }
 
     private func load<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
@@ -145,5 +147,46 @@ final class Store {
     func clearSearches() {
         searches = []
         save(searches, "searches")
+    }
+
+    // MARK: Schon gezeigt (frischer Feed)
+
+    /// Videos and Shorts the feeds have already shown (newest last). They go to the end next time,
+    /// so the start page and Shorts do not show the same videos after every start.
+    private var shown: [String] = []
+    private var shownSet = Set<String>()
+    private var shownSaveScheduled = false
+
+    func markShown(_ ids: [String]) {
+        var changed = false
+        for id in ids where !shownSet.contains(id) {
+            shown.append(id)
+            shownSet.insert(id)
+            changed = true
+        }
+        guard changed else { return }
+        if shown.count > 1500 {
+            shown.removeFirst(shown.count - 1500)
+            shownSet = Set(shown)
+        }
+        guard !shownSaveScheduled else { return }
+        shownSaveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            self.shownSaveScheduled = false
+            self.d.set(self.shown, forKey: "feedShown")
+        }
+    }
+
+    func wasShown(_ id: String) -> Bool { return shownSet.contains(id) }
+
+    /// New videos first (in random order), then the ones shown before; already watched ones are left out.
+    /// `dropSeen`: leave out shown ones too (Shorts), unless nothing would remain.
+    func fresh(_ list: [Video], dropSeen: Bool = false) -> [Video] {
+        let watched = Set(history.map { $0.video.videoId })
+        let notWatched = list.filter { !watched.contains($0.videoId) }
+        let unseen = notWatched.filter { !shownSet.contains($0.videoId) }.shuffled()
+        if dropSeen && !unseen.isEmpty { return unseen }
+        let out = unseen + notWatched.filter { shownSet.contains($0.videoId) }
+        return out.isEmpty ? list : out
     }
 }

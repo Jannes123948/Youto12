@@ -146,6 +146,7 @@ final class PlayerManager: NSObject {
                                                       queue: .main) { [weak self] _ in
             self?.saveProgress()
             self?.updateNowPlaying()
+            self?.countWatchTime()
         }
         rateObservation = player.observe(\.rate, options: [.new]) { [weak self] player, _ in
             DispatchQueue.main.async {
@@ -191,6 +192,10 @@ final class PlayerManager: NSObject {
         forceRecovery = false
         recoveryWork?.cancel()
         saveProgress()
+        if current?.video.videoId != d.video.videoId {
+            watchedSeconds = 0
+            longWatchReported = false
+        }
         current = d
         self.options = options
         currentOption = option
@@ -241,6 +246,20 @@ final class PlayerManager: NSObject {
         artwork = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Seconds the current video has really been playing; from 10 minutes on the start page and Shorts
+    /// load new videos (a long video changes what YouTube recommends).
+    private var watchedSeconds = 0.0
+    private var longWatchReported = false
+
+    private func countWatchTime() {
+        guard current != nil, player.rate > 0 else { return }
+        watchedSeconds += 5
+        if watchedSeconds >= 600 && !longWatchReported {
+            longWatchReported = true
+            NotificationCenter.default.post(name: .feedRefresh, object: nil)
+        }
     }
 
     func saveProgress() {

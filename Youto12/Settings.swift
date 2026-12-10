@@ -5,6 +5,9 @@ extension Notification.Name {
     static let storeChanged = Notification.Name("Youto12.storeChanged")
     /// Pause everything that plays in the video page (AVPlayer and web player), e.g. when Shorts start
     static let pauseMainPlayer = Notification.Name("Youto12.pauseMainPlayer")
+    /// Start page and Shorts should load new videos (app back after a long break, or a long video watched).
+    /// userInfo["now"] = true: reload right away, even if the list is on screen
+    static let feedRefresh = Notification.Name("Youto12.feedRefresh")
 }
 
 enum Quality: String, CaseIterable {
