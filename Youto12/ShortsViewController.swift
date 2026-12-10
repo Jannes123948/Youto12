@@ -779,33 +779,62 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
 
     // MARK: Tonspur
 
+    /// all audio tracks the Short offers (also just one)
     private func audioGroup(_ item: AVPlayerItem) -> AVMediaSelectionGroup? {
-        guard let g = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible), g.options.count > 1 else { return nil }
+        guard let g = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible), !g.options.isEmpty else { return nil }
         return g
     }
 
+    /// The button is always there (user wish): language of the playing track, or the choice for this Short
     private func updateAudioButton() {
-        guard let cell = visibleCell(current) else { return }
-        guard let item = player.currentItem, let g = audioGroup(item) else { return cell.setAudio(nil) }
-        let o = item.currentMediaSelection.selectedMediaOption(in: g)
-        let code = o?.extendedLanguageTag ?? o?.locale?.languageCode ?? "?"
-        cell.setAudio((code.components(separatedBy: "-").first ?? code).uppercased())
+        guard let cell = visibleCell(current), current >= 0, current < items.count else { return }
+        let own = AudioTracks.override(for: items[current].videoId)
+        if let item = player.currentItem, let g = audioGroup(item), g.options.count > 1,
+           let o = item.currentMediaSelection.selectedMediaOption(in: g) {
+            let code = o.extendedLanguageTag ?? o.locale?.languageCode ?? "?"
+            return cell.setAudio((code.components(separatedBy: "-").first ?? code).uppercased())
+        }
+        if own == "original" { return cell.setAudio("ORIG") }
+        if let c = own { return cell.setAudio(c.uppercased()) }
+        cell.setAudio("AUTO")
     }
 
     private func chooseAudio() {
-        guard let item = player.currentItem, let g = audioGroup(item), current >= 0, current < items.count else { return }
+        guard current >= 0, current < items.count else { return }
         let id = items[current].videoId
-        let cur = item.currentMediaSelection.selectedMediaOption(in: g)
-        let list = g.options.map { o in
-            MenuEntry(o.displayName, checked: o == cur) { [weak self] in
-                item.select(o, in: g)
-                // only for this Short; the others follow the setting (Einstellungen → Sprache)
-                AudioTracks.setOverride(AudioTracks.preferenceCode(
-                    language: o.extendedLanguageTag ?? o.locale?.languageCode, displayName: o.displayName), for: id)
-                self?.updateAudioButton()
+        let item = player.currentItem
+        let g = item.flatMap { audioGroup($0) }
+        let own = AudioTracks.override(for: id)
+        let apply: () -> Void = { [weak self] in
+            if let it = item { AudioTracks.applyPreference(to: it, videoId: id) }
+            self?.updateAudioButton()
+        }
+        var list: [MenuEntry] = [
+            MenuEntry("Original", checked: own == "original") {
+                AudioTracks.setOverride("original", for: id)
+                apply()
+            },
+            MenuEntry("Wie in den Einstellungen (\(Settings.audioLanguageTitle))", checked: own == nil) {
+                AudioTracks.clearOverride(for: id)
+                apply()
+            }
+        ]
+        if let it = item, let g = g, g.options.count > 1 {
+            let cur = it.currentMediaSelection.selectedMediaOption(in: g)
+            for o in g.options {
+                let code = AudioTracks.preferenceCode(language: o.extendedLanguageTag ?? o.locale?.languageCode,
+                                                      displayName: o.displayName)
+                list.append(MenuEntry(o.displayName, checked: o == cur && own != nil && own != "original") { [weak self] in
+                    it.select(o, in: g)
+                    // only for this Short; the others follow the setting (Einstellungen → Sprache)
+                    AudioTracks.setOverride(code, for: id)
+                    self?.updateAudioButton()
+                })
             }
         }
-        presentMenu(list, title: "Tonspur (nur für diesen Short)")
+        let one = (g?.options.count ?? 0) <= 1
+        presentMenu(list, title: one ? "Tonspur (nur für diesen Short) – dieser Short hat nur eine Tonspur"
+                                     : "Tonspur (nur für diesen Short)")
     }
 
     @objc private func togglePause() {

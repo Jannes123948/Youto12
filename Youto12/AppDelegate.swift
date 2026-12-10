@@ -37,6 +37,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         w.makeKeyAndVisible()
         window = w
         // layout test in the simulator (workflow layouttest.yml): start with "-openVideo <id>"
+        let tab = UserDefaults.standard.integer(forKey: "openTab")
+        if tab > 0 { (w.rootViewController as? UITabBarController)?.selectedIndex = tab }
         if let id = UserDefaults.standard.string(forKey: "openVideo"), !id.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 var v = Video(videoId: id, title: "Layout-Test")
@@ -99,6 +101,9 @@ final class MainTabBarController: UITabBarController {
         MainTabBarController.shared = self
         tabBar.isTranslucent = false
         tabBar.itemPositioning = .fill
+        // set directly (not only via appearance): at the start "Start" was not red until tapped
+        tabBar.tintColor = Theme.accent
+        tabBar.unselectedItemTintColor = UIColor(white: 0.6, alpha: 1)
         viewControllers = [
             nav(HomeViewController(), "Start", Icons.home),
             nav(ShortsViewController(), "Shorts", Icons.shorts),
@@ -113,8 +118,22 @@ final class MainTabBarController: UITabBarController {
         let n = UINavigationController(rootViewController: vc)
         n.navigationBar.barStyle = .black
         n.navigationBar.tintColor = .white
-        n.tabBarItem = UITabBarItem(title: title, image: icon, selectedImage: nil)
+        n.tabBarItem = UITabBarItem(title: title, image: icon, selectedImage: icon)
         return n
+    }
+
+    private var markedFirstTab = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // iOS 12 with the replaced tab bar: the selected tab is drawn grey at the start → select it again
+        if !markedFirstTab {
+            markedFirstTab = true
+            let i = selectedIndex
+            selectedViewController = viewControllers?[(i + 1) % max(1, viewControllers?.count ?? 1)]
+            selectedIndex = i
+            tabBar.setNeedsLayout()
+        }
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }

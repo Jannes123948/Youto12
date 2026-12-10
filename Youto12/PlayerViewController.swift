@@ -258,8 +258,11 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             collapseButton.isHidden = false
             gearButton.isHidden = false
             // ⌄ just above the video, a little below the status bar; the video moves down by that much
-            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: safe.top + Layout.collapseGap + Layout.collapseHeight)
-            collapseButton.frame = CGRect(x: 6 + safe.left, y: safe.top + Layout.collapseGap,
+            // The page is a child of the tab controller and gets no safe area from iOS (tested in the simulator:
+            // 0 on iPhone 12 Pro → ⌄ sat in the status bar). So take the status bar height from the window.
+            let top = max(safe.top, view.window?.safeAreaInsets.top ?? 0, UIApplication.shared.statusBarFrame.height)
+            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: top + Layout.collapseGap + Layout.collapseHeight)
+            collapseButton.frame = CGRect(x: 6 + safe.left, y: top + Layout.collapseGap,
                                           width: 48, height: Layout.collapseHeight)
             let available = h - topStrip.frame.maxY - 120
             let vh = min((w * 9 / 16).rounded(), max(available, 160))

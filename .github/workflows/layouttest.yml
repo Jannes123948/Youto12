@@ -47,11 +47,22 @@ jobs:
             xcrun simctl bootstatus "$UDID" -b > /dev/null
             xcrun simctl status_bar "$UDID" override --time 9:41 || true
             xcrun simctl install "$UDID" build/Debug-iphonesimulator/Youto12.app
+            # 1. Start screen (tab bar: "Start" must be red)
+            xcrun simctl launch "$UDID" com.youto12.app
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "shots/$NAME-0-startseite.png"
+            xcrun simctl terminate "$UDID" com.youto12.app || true
+            # 2. Shorts (language button)
+            xcrun simctl launch "$UDID" com.youto12.app -openTab 1
+            sleep 15
+            xcrun simctl io "$UDID" screenshot "shots/$NAME-1-shorts.png"
+            xcrun simctl terminate "$UDID" com.youto12.app || true
+            # 3. Video page (⌄ above the video, ⚙ in the video)
             xcrun simctl launch "$UDID" com.youto12.app -openVideo "$VID"
-            sleep 4
-            xcrun simctl io "$UDID" screenshot "shots/$NAME-1-start.png"
+            sleep 5
+            xcrun simctl io "$UDID" screenshot "shots/$NAME-2-video.png"
             sleep 10
-            xcrun simctl io "$UDID" screenshot "shots/$NAME-2-spaeter.png"
+            xcrun simctl io "$UDID" screenshot "shots/$NAME-3-video-spaeter.png"
             xcrun simctl shutdown "$UDID" || true
           done
           ls -l shots
