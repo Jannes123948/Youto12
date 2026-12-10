@@ -421,7 +421,8 @@ final class PlayerManager: NSObject {
             reload(t)
             return
         }
-        InnerTube.shared.player(id) { [weak self] r in
+        // downloaded video playing an online quality: fetch the online streams again (the file stays in the list)
+        InnerTube.shared.player(id, online: d.offlineLabel != nil) { [weak self] r in
             guard let self = self else { return }
             self.recovering = false
             guard self.currentVideoId == id else { return }
