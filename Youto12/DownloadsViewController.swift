@@ -31,7 +31,7 @@ final class DownloadsViewController: VideoListViewController {
         var list: [Video] = dl.ordered.map { a in
             var v = a.video
             if a.failed {
-                v.viewText = "Fehler – tippen zum Wiederholen"
+                v.viewText = "Fehler: " + a.status
             } else if a.waiting {
                 v.viewText = "Wartet – Platz \(dl.queuePosition(a.video.videoId) ?? 1) · tippen: sofort / als Nächstes"
             } else {

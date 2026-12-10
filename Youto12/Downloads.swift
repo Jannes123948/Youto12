@@ -273,7 +273,7 @@ final class Downloads {
                                            muxed: nil, hls: m.playlist(label: q.label)))
                     }
                     if let text = m.audioPlaylist() {
-                        let bw = m.audioVariant?.bandwidth ?? 130_000
+                        let bw = m.audioVariant?.bandwidth ?? 160_000
                         list.append(Choice(label: Downloads.audioLabel, bytes: Int64(bw) * Int64(length) / 8, video: nil,
                                            audio: nil, muxed: nil, hls: text))
                     }
@@ -385,6 +385,15 @@ final class Downloads {
         active[id]?.failed = true
         active[id]?.status = why
         changed()
+        // show the reason right away (the button only said "Fehler")
+        guard UIApplication.shared.applicationState == .active,
+              var top = UIApplication.shared.keyWindow?.rootViewController else { return }
+        while let p = top.presentedViewController { top = p }
+        let title = active[id]?.video.title ?? "Video"
+        let a = UIAlertController(title: "Download fehlgeschlagen", message: title + "\n\n" + why, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "OK", style: .cancel, handler: nil))
+        a.addAction(UIAlertAction(title: "Erneut versuchen", style: .default) { [weak self] _ in self?.retry(id) })
+        top.present(a, animated: true, completion: nil)
     }
 
     private func progress(_ id: String, _ fraction: Double, _ status: String) {

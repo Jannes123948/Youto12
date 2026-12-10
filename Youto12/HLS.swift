@@ -249,8 +249,21 @@ final class HLSMaster {
     }
 
     func audioPlaylist() -> String? {
-        guard let a = audioVariant else { return nil }
+        guard let a = audioVariant else { return youtubeAudioMaster() }
         return render([a], header: header.filter { !$0.hasPrefix("#EXT-X-MEDIA") })
+    }
+
+    /// ③ (YouTube's HLS): sound only = the default audio rendition as the only variant
+    private func youtubeAudioMaster() -> String? {
+        let audios = header.filter { $0.hasPrefix("#EXT-X-MEDIA:") && HLSMaster.attribute($0, "TYPE") == "AUDIO" }
+        guard let a = audios.first(where: { HLSMaster.attribute($0, "DEFAULT") == "YES" }) ?? audios.first,
+              let uri = HLSMaster.attribute(a, "URI") else { return nil }
+        let codecs = variants.lazy.compactMap { HLSMaster.attribute($0.info, "CODECS") }.first ?? ""
+        let audioCodec = codecs.components(separatedBy: ",").first { $0.hasPrefix("mp4a") } ?? "mp4a.40.2"
+        var out = header.filter { !$0.hasPrefix("#EXT-X-MEDIA") && !$0.hasPrefix("#EXT-X-STREAM-INF") }
+        out.append("#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"\(audioCodec)\"")
+        out.append(uri)
+        return out.joined(separator: "\n") + "\n"
     }
 
     private func render(_ chosen: [Variant], header: [String]? = nil) -> String {
