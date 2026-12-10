@@ -369,6 +369,7 @@ final class SearchViewController: UIViewController, UITableViewDataSource, UITab
                 let progress: Double
                 if let e = Store.shared.entry(v.videoId), let l = v.lengthSeconds, l > 0 { progress = e.position / Double(l) } else { progress = 0 }
                 cell.configure(v, progress: progress)
+                cell.onMore = { [weak self] in self?.showVideoMenu(v) }
                 return cell
             }
         }

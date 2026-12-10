@@ -145,6 +145,10 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
                 guard let self = self, i < self.shelf.count else { return }
                 self.openVideo(self.shelf[i], in: self.shelf)
             }
+            cell.onMore = { [weak self] i in
+                guard let self = self, i < self.shelf.count else { return }
+                self.showVideoMenu(self.shelf[i])
+            }
             return cell
         }
         guard let v = video(at: indexPath.row) else { return UITableViewCell() }
@@ -160,6 +164,7 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: VideoCell.reuse, for: indexPath) as! VideoCell
         cell.configure(v, progress: progress(for: v))
+        cell.onMore = { [weak self] in self?.showVideoMenu(v) }
         return cell
     }
 

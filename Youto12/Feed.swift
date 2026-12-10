@@ -295,6 +295,7 @@ final class ShortsShelfCell: UITableViewCell, UICollectionViewDataSource, UIColl
         didSet { collection.reloadData() }
     }
     var onSelect: ((Int) -> Void)?
+    var onMore: ((Int) -> Void)?
 
     private let collection: UICollectionView
 
@@ -346,6 +347,8 @@ final class ShortsShelfCell: UITableViewCell, UICollectionViewDataSource, UIColl
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ShortCardCell.reuse, for: indexPath) as! ShortCardCell
         cell.configure(shorts[indexPath.item])
+        let item = indexPath.item
+        cell.onMore = { [weak self] in self?.onMore?(item) }
         return cell
     }
 
@@ -360,6 +363,8 @@ final class ShortCardCell: UICollectionViewCell {
     private let gradient = CAGradientLayer()
     private let title = UILabel()
     private let views = UILabel()
+    private let moreButton = UIButton(type: .system)
+    var onMore: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -400,7 +405,29 @@ final class ShortCardCell: UICollectionViewCell {
         gradient.frame = CGRect(x: 0, y: contentView.bounds.height - h, width: contentView.bounds.width, height: h)
     }
 
+    @objc private func moreTapped() { onMore?() }
+
+    /// ⋮ at the top right of the card (added once, on first use)
+    private func installMore() {
+        guard moreButton.superview == nil else { return }
+        Icons.set(moreButton, Icons.more)
+        moreButton.layer.shadowColor = UIColor.black.cgColor
+        moreButton.layer.shadowOpacity = 0.7
+        moreButton.layer.shadowRadius = 2
+        moreButton.layer.shadowOffset = .zero
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
+        contentView.addSubview(moreButton)
+        NSLayoutConstraint.activate([
+            moreButton.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
+            moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2),
+            moreButton.widthAnchor.constraint(equalToConstant: 34),
+            moreButton.heightAnchor.constraint(equalToConstant: 34)
+        ])
+    }
+
     func configure(_ v: Video) {
+        installMore()
         thumb.setURL(v.portraitThumbnailURL)
         title.text = v.title
         views.text = v.viewText

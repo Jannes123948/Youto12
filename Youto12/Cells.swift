@@ -22,11 +22,22 @@ final class VideoCell: UITableViewCell {
     private let metaLabel = label(12, .regular, Theme.secondary, lines: 2)
     private let progressBar = UIView()
     private var progressWidth: NSLayoutConstraint!
+    private let moreButton = UIButton(type: .system)
+    /// ⋮ on the right (download, subscribe, language …); hidden when nobody listens
+    var onMore: (() -> Void)? {
+        didSet { moreButton.isHidden = onMore == nil }
+    }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = Theme.bg
         selectedBackgroundView = Theme.selectionView()
+        Icons.set(moreButton, Icons.more)
+        moreButton.tintColor = Theme.secondary
+        moreButton.isHidden = true
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
+        contentView.addSubview(moreButton)
 
         thumb.translatesAutoresizingMaskIntoConstraints = false
         thumb.contentMode = .scaleAspectFill
@@ -56,8 +67,13 @@ final class VideoCell: UITableViewCell {
             thumb.heightAnchor.constraint(equalToConstant: thumbWidth * 9 / 16),
 
             titleLabel.leadingAnchor.constraint(equalTo: thumb.trailingAnchor, constant: 10),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            titleLabel.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: 0),
             titleLabel.topAnchor.constraint(equalTo: thumb.topAnchor),
+
+            moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2),
+            moreButton.topAnchor.constraint(equalTo: thumb.topAnchor, constant: -8),
+            moreButton.widthAnchor.constraint(equalToConstant: 36),
+            moreButton.heightAnchor.constraint(equalToConstant: 36),
 
             metaLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             metaLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
@@ -76,6 +92,13 @@ final class VideoCell: UITableViewCell {
     }
 
     required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func moreTapped() { onMore?() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onMore = nil
+    }
 
     func configure(_ v: Video, progress: Double = 0) {
         thumb.setURL(v.thumbnailURL)
