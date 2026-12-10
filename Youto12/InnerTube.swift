@@ -906,32 +906,62 @@ final class InnerTube {
     func downloadSource(_ id: String, done: @escaping (Result<(VideoDetails, String), Error>) -> Void) {
         let main: (Result<(VideoDetails, String), Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
-        let fallback: (String) -> Void = { why in
-            let mp4 = {
-                self.playerAlternative(id, step: 2) { r in
-                    switch r {
-                    case .success(let d): main(.success((d, "ANDROID")))
-                    case .failure(let e): main(.failure(APIError.message(why + " / " + e.localizedDescription)))
-                    }
+        let setting = Settings.downloadSource
+        // ③: YouTube's HLS (signed in) → AVAssetDownloadTask; Android-VR refuses many music videos
+        let po: (String, @escaping (String) -> Void) -> Void = { why, next in
+            guard Account.isLoggedIn else { return next(why + " / ③: nicht angemeldet") }
+            self.poTokenPlayer(id) { r in
+                switch r {
+                case .success(let d) where d.master != nil && d.master?.media.isEmpty == true:
+                    main(.success((d, Downloads.hlsClient)))
+                case .success:
+                    next(why + " / ③: kein HLS")
+                case .failure(let e):
+                    next(why + " / " + e.localizedDescription)
                 }
-            }
-            if ServerCheck.reachable {
-                self.serverPlayer(id) { r in
-                    if case .success(let d) = r, !d.dash.isEmpty { return main(.success((d, "SERVER"))) }
-                    mp4()
-                }
-            } else {
-                mp4()
             }
         }
-        post("player", androidVR, body) { r in
-            switch r {
-            case .success(let j):
-                if let why = InnerTube.unplayableReason(j) { return fallback("Android-VR: " + why) }
-                guard let d = InnerTube.parsePlayer(j, id: id), !d.dash.isEmpty else { return fallback("Android-VR: keine Spuren") }
-                main(.success((d, "ANDROID_VR")))
-            case .failure(let e):
-                fallback("Android-VR: " + e.localizedDescription)
+        let server: (String, @escaping (String) -> Void) -> Void = { why, next in
+            guard !(Settings.serverURL ?? "").isEmpty else { return next(why + " / ④: kein Server eingetragen") }
+            self.serverPlayer(id) { r in
+                switch r {
+                case .success(let d) where !d.dash.isEmpty: main(.success((d, "SERVER")))
+                case .success: next(why + " / ④: keine Spuren")
+                case .failure(let e): next(why + " / ④: " + e.localizedDescription)
+                }
+            }
+        }
+        let mp4: (String) -> Void = { why in
+            // Android's streams stop after about one minute without PO token (tested 12/2026):
+            // only short videos load completely
+            self.playerAlternative(id, step: 2) { r in
+                switch r {
+                case .success(let d): main(.success((d, "ANDROID")))
+                case .failure(let e): main(.failure(APIError.message(why + " / Android: " + e.localizedDescription)))
+                }
+            }
+        }
+        let fail: (String) -> Void = { why in main(.failure(APIError.message(why))) }
+        let vr: (@escaping (String) -> Void) -> Void = { next in
+            self.post("player", self.androidVR, body) { r in
+                switch r {
+                case .success(let j):
+                    if let why = InnerTube.unplayableReason(j) { return next("Android-VR: " + why) }
+                    guard let d = InnerTube.parsePlayer(j, id: id), !d.dash.isEmpty else { return next("Android-VR: keine Spuren") }
+                    main(.success((d, "ANDROID_VR")))
+                case .failure(let e):
+                    next("Android-VR: " + e.localizedDescription)
+                }
+            }
+        }
+        switch setting {
+        case .vr: vr(fail)
+        case .server: server("", fail)
+        case .potoken: po("", fail)
+        case .auto:
+            vr { why in
+                let afterServer: (String) -> Void = { why2 in po(why2) { why3 in mp4(why3) } }
+                if ServerCheck.reachable { server(why, afterServer) } else { afterServer(why) }
             }
         }
     }

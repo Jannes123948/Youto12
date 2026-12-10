@@ -28,9 +28,15 @@ final class DownloadsViewController: VideoListViewController {
     override func fetch(page: Int, done: @escaping (Result<[Video], Error>) -> Void) {
         let dl = Downloads.shared
         // running ones first (progress in the second line), then the finished ones
-        var list: [Video] = dl.active.values.map { a in
+        var list: [Video] = dl.ordered.map { a in
             var v = a.video
-            v.viewText = a.failed ? "Fehler – tippen zum Wiederholen" : "⬇ \(Int(a.fraction * 100)) % · " + a.status
+            if a.failed {
+                v.viewText = "Fehler – tippen zum Wiederholen"
+            } else if a.waiting {
+                v.viewText = "Wartet – Platz \(dl.queuePosition(a.video.videoId) ?? 1) · tippen: sofort / als Nächstes"
+            } else {
+                v.viewText = "⬇ \(Int(a.fraction * 100)) % · " + a.status
+            }
             v.published = nil
             v.publishedText = nil
             return v

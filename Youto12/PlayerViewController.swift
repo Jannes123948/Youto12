@@ -856,6 +856,11 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             _ = self
             return ("Untertitel", list)
         })
+        let vid = video.videoId
+        let repeating = pm.repeatVideoId == vid
+        entries.append(MenuEntry("Wiederholen", icon: "🔁", detail: repeating ? "An" : "Aus", checked: repeating) { [weak self] in
+            self?.pm.repeatVideoId = repeating ? nil : vid
+        })
         entries.append(MenuEntry("Stream-Infos", icon: "ℹ︎") { [weak self] in self?.showStreamInfo() })
         presenter.presentMenu(entries)
     }

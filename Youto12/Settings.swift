@@ -95,6 +95,25 @@ enum Settings {
         }
     }
 
+    /// Where downloads come from (Einstellungen → Download-Quelle)
+    enum DownloadSource: String, CaseIterable {
+        case auto, vr, server, potoken
+        var title: String {
+            switch self {
+            // same names as the ways in "Wiedergabe-Weg"
+            case .auto: return "Automatisch (Android-VR → Pi → ③ → Android)"
+            case .vr: return StreamSource.vr.title
+            case .server: return StreamSource.server.title
+            case .potoken: return StreamSource.potoken.title
+            }
+        }
+    }
+
+    static var downloadSource: DownloadSource {
+        get { return DownloadSource(rawValue: d.string(forKey: "downloadSource") ?? "") ?? .auto }
+        set { d.set(newValue.rawValue, forKey: "downloadSource") }
+    }
+
     static var streamSource: StreamSource {
         get { return StreamSource(rawValue: d.string(forKey: "streamSource2") ?? "") ?? .auto }
         set { d.set(newValue.rawValue, forKey: "streamSource2") }

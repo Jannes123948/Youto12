@@ -32,6 +32,8 @@ final class LocalProxy {
     private var listener: NWListener?
     private var port: UInt16 = 0
     private var streams: [String: Stream] = [:]
+    /// texts served under /t/<name> (master playlist for HLS downloads)
+    private var texts: [String: String] = [:]
     private var waiting: [String: [(Bool) -> Void]] = [:]
     private var lastRefresh: [String: Date] = [:]
     /// clients already used per video (for the client switch)
@@ -121,6 +123,15 @@ final class LocalProxy {
         lock.lock()
         defer { lock.unlock() }
         return port == 0 ? nil : "http://127.0.0.1:\(port)"
+    }
+
+    /// Serves a text (e.g. an HLS master) at http://127.0.0.1:<port>/t/<name>
+    func registerText(_ text: String, name: String) -> URL? {
+        guard let base = baseURL else { return nil }
+        lock.lock()
+        texts[name] = text
+        lock.unlock()
+        return URL(string: base + "/t/" + name)
     }
 
     /// Registers a track; returns the key used in the segment URLs.
@@ -224,6 +235,15 @@ final class LocalProxy {
         guard first.count >= 2 else { return reply(c, status: 400) }
         let method = first[0]
         let path = first[1]
+        if path.hasPrefix("/t/") {
+            lock.lock()
+            let text = texts[String(path.dropFirst(3))]
+            lock.unlock()
+            guard let t = text else { return reply(c, status: 404) }
+            let body = Data(t.utf8)
+            return reply(c, status: 200, type: "application/vnd.apple.mpegurl",
+                         body: method == "HEAD" ? nil : body, length: body.count)
+        }
         guard let p = parse(path), let s = stream(p.key) else { return reply(c, status: 404) }
         let key = p.key, start = p.start, end = p.end
         let total = end - start + 1

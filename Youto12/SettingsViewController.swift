@@ -3,7 +3,7 @@ import UIKit
 final class SettingsViewController: UITableViewController {
     private enum Row {
         case login, pasteCookies, account, importSubs, logout
-        case quality, background, streamSource, server, audioLanguage
+        case quality, background, streamSource, server, audioLanguage, downloadSource
         case region, saveHistory, clearSearches, clearHistory
         case version
     }
@@ -18,6 +18,8 @@ final class SettingsViewController: UITableViewController {
     }
 
     private let baseSections: [(title: String, rows: [Row], footer: String?)] = [
+        ("Downloads", [.downloadSource],
+         "Automatisch: Android-VR, sonst dein Server (④), sonst ③ (angemeldet), sonst Android (nur bei kurzen Videos vollständig). Android-VR und ④ ergeben eine MP4-Datei (auch in der Dateien-App), ③ ein Offline-Paket, das nur in Youto12 abspielt. Musikvideos lehnt Android-VR oft ab – dann hilft ③."),
         ("Wiedergabe", [.quality, .audioLanguage, .background, .streamSource, .server],
          "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst.\n\nWiedergabe-Weg (auch im Video unter ⚙ umschaltbar):\n① Web-Player: YouTubes eigener Player, kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe und Qualitätswahl.\n② TV-Client: entschlüsselt die Signaturen selbst, kein PO-Token nötig (Test).\n③ PO-Token: lässt YouTubes Bot-Prüfung laufen und hängt das Token an die Streams (Test).\n④ Eigener Server: Invidious auf deinem PC/Raspberry Pi, z. B. http://192.168.1.20:3000."),
         ("Inhalte", [.region, .saveHistory, .clearSearches, .clearHistory],
@@ -101,6 +103,10 @@ final class SettingsViewController: UITableViewController {
             cell.textLabel?.text = "Wiedergabe-Weg"
             cell.detailTextLabel?.text = Settings.streamSource.title
             cell.accessoryType = .disclosureIndicator
+        case .downloadSource:
+            cell.textLabel?.text = "Download-Quelle"
+            cell.detailTextLabel?.text = Settings.downloadSource.title
+            cell.accessoryType = .disclosureIndicator
         case .audioLanguage:
             cell.textLabel?.text = "Sprache (Tonspur)"
             cell.detailTextLabel?.text = Settings.audioLanguageTitle
@@ -164,6 +170,7 @@ final class SettingsViewController: UITableViewController {
         case .logout: confirm("Abmelden?", button: "Abmelden") { Account.logout() }
         case .quality: chooseQuality(cell)
         case .streamSource: chooseStreamSource()
+        case .downloadSource: chooseDownloadSource()
         case .audioLanguage:
             let entries = Settings.audioLanguages.map { l in
                 MenuEntry(l.1, checked: l.0 == Settings.audioLanguage) { [weak self] in
@@ -193,6 +200,30 @@ final class SettingsViewController: UITableViewController {
         }
         sheet.addAction(UIAlertAction(title: "Abbrechen", style: .cancel, handler: nil))
         presentSheet(sheet, from: source)
+    }
+
+    private func chooseDownloadSource() {
+        let entries = Settings.DownloadSource.allCases.map { s in
+            MenuEntry(s.title, checked: s == Settings.downloadSource) { [weak self] in
+                if s == .potoken {
+                    self?.confirmGoogleAccount {
+                        Settings.downloadSource = s
+                        self?.tableView.reloadData()
+                    }
+                    return
+                }
+                if s == .server && (Settings.serverURL ?? "").isEmpty {
+                    self?.askServerURL { ok in
+                        if ok { Settings.downloadSource = s }
+                        self?.tableView.reloadData()
+                    }
+                    return
+                }
+                Settings.downloadSource = s
+                self?.tableView.reloadData()
+            }
+        }
+        presentMenu(entries, title: "Download-Quelle")
     }
 
     private func chooseStreamSource() {

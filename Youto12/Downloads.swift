@@ -32,22 +32,44 @@ final class Downloads {
         let video: DashFormat?
         let audio: DashFormat?
         let muxed: URL?
-        var isAudioOnly: Bool { return video == nil && muxed == nil }
+        /// ③: master playlist of this quality (downloaded by iOS as an offline package)
+        var hls: String? = nil
+        var isAudioOnly: Bool { return label == Downloads.audioLabel }
     }
     static let audioLabel = "Nur Ton"
+    /// client name of ③ downloads (YouTube's HLS)
+    static let hlsClient = "WEB_HLS"
+    /// downloads at the same time; the others wait in the queue (order = priority)
+    static let maxParallel = 1
 
     struct Active {
         let video: Video
         let label: String
-        /// starts the same download again (after an error)
-        let retry: () -> Void
+        /// starts the work (again after an error)
+        let job: () -> Void
         var fraction: Double
         var status: String
         var failed: Bool
+        /// in the queue, not started yet
+        var waiting: Bool
     }
 
     private(set) var items: [DownloadItem] = []
     private(set) var active: [String: Active] = [:]
+    /// video ids of all active downloads, in priority order
+    private(set) var order: [String] = []
+
+    /// Active downloads in priority order (running first)
+    var ordered: [Active] {
+        let all = order.compactMap { active[$0] }
+        return all.filter { !$0.waiting && !$0.failed } + all.filter { $0.waiting } + all.filter { $0.failed }
+    }
+
+    /// 1 = next in the queue
+    func queuePosition(_ id: String) -> Int? {
+        let waiting = order.filter { active[$0]?.waiting == true }
+        return waiting.firstIndex(of: id).map { $0 + 1 }
+    }
     private var cancelledIds = Set<String>()
     private let lock = NSLock()
     private func isCancelled(_ id: String) -> Bool {
@@ -73,7 +95,7 @@ final class Downloads {
         if let data = UserDefaults.standard.data(forKey: "downloads"),
            let list = try? JSONDecoder().decode([DownloadItem].self, from: data) {
             // only those whose file still exists (the user may have deleted it in the Files app)
-            items = list.filter { FileManager.default.fileExists(atPath: Downloads.folder.appendingPathComponent($0.file).path) }
+            items = list.filter { FileManager.default.fileExists(atPath: Downloads.fileURL(file: $0.file).path) }
         }
     }
 
@@ -95,13 +117,38 @@ final class Downloads {
     }
 
     func fileURL(_ item: DownloadItem) -> URL {
-        return Downloads.folder.appendingPathComponent(item.file)
+        return Downloads.fileURL(file: item.file)
+    }
+
+    /// "hls:<path below the app folder>" = offline package of ③ (where iOS put it), else a file in Downloads
+    static func fileURL(file: String) -> URL {
+        if file.hasPrefix("hls:") {
+            return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(String(file.dropFirst(4)))
+        }
+        return folder.appendingPathComponent(file)
+    }
+
+    /// size of a file or of a folder (offline package)
+    static func size(of url: URL) -> Int64 {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
+        if !isDir.boolValue { return (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int64 ?? 0 }
+        var total: Int64 = 0
+        if let e = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let f as URL in e {
+                total += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+            }
+        }
+        return total
     }
 
     /// Text for the button below the video
     func buttonText(_ videoId: String) -> String {
         if let a = active[videoId] {
-            return a.failed ? "⬇ Fehler" : "⬇ \(Int(a.fraction * 100)) %"
+            if a.failed { return "⬇ Fehler" }
+            if a.waiting { return "⬇ Wartet" }
+            return "⬇ \(Int(a.fraction * 100)) %"
         }
         return item(videoId) != nil ? "✓ Heruntergeladen" : "⬇ Herunterladen"
     }
@@ -129,8 +176,46 @@ final class Downloads {
     func cancel(_ videoId: String) {
         guard active[videoId] != nil else { return }
         setCancelled(videoId, true)
+        HLSDownloads.shared.cancel(videoId)
         active[videoId] = nil
+        order.removeAll { $0 == videoId }
         changed()
+        pump()
+    }
+
+    // MARK: Queue
+
+    /// Puts a waiting download at the front of the queue (loads next)
+    func moveToFront(_ id: String) {
+        guard order.contains(id) else { return }
+        order.removeAll { $0 == id }
+        order.insert(id, at: 0)
+        changed()
+        pump()
+    }
+
+    /// Starts a waiting download right away (besides the running ones)
+    func startNow(_ id: String) {
+        guard active[id]?.waiting == true else { return }
+        launch(id)
+    }
+
+    private func pump() {
+        var running = active.values.filter { !$0.waiting && !$0.failed }.count
+        for id in order where running < Downloads.maxParallel {
+            guard active[id]?.waiting == true else { continue }
+            launch(id)
+            running += 1
+        }
+    }
+
+    private func launch(_ id: String) {
+        guard let a = active[id] else { return }
+        active[id]?.waiting = false
+        active[id]?.failed = false
+        active[id]?.status = "Startet …"
+        changed()
+        a.job()
     }
 
     // MARK: Start
@@ -155,7 +240,18 @@ final class Downloads {
                     byLabel[v.label] = v
                 }
                 var list: [Choice] = []
-                if let a = audio {
+                if client == Downloads.hlsClient, let m = d.master {
+                    for q in m.qualities {
+                        let bw = m.variants.first { $0.label == q.label }?.bandwidth ?? 0
+                        list.append(Choice(label: q.label, bytes: Int64(bw) * Int64(length) / 8, video: nil, audio: nil,
+                                           muxed: nil, hls: m.playlist(label: q.label)))
+                    }
+                    if let text = m.audioPlaylist() {
+                        let bw = m.audioVariant?.bandwidth ?? 130_000
+                        list.append(Choice(label: Downloads.audioLabel, bytes: Int64(bw) * Int64(length) / 8, video: nil,
+                                           audio: nil, muxed: nil, hls: text))
+                    }
+                } else if let a = audio {
                     for v in byLabel.values.sorted(by: { (min($0.width, $0.height), $0.bitrate) > (min($1.width, $1.height), $1.bitrate) }) {
                         list.append(Choice(label: v.label, bytes: size(v) + size(a), video: v, audio: a, muxed: nil))
                     }
@@ -177,14 +273,38 @@ final class Downloads {
         return n
     }
 
-    func start(_ video: Video, _ d: VideoDetails, client: String, choice: Choice) {
+    /// Queues a download; `now` = start right away (besides the running ones)
+    func start(_ video: Video, _ d: VideoDetails, client: String, choice: Choice, now: Bool = false) {
         let id = video.videoId
         guard active[id] == nil || active[id]?.failed == true else { return }
         setCancelled(id, false)
-        active[id] = Active(video: video, label: choice.label, retry: { [weak self] in
-            self?.start(video, d, client: client, choice: choice)
-        }, fraction: 0, status: "Startet …", failed: false)
-        changed()
+        active[id] = Active(video: video, label: choice.label, job: { [weak self] in
+            self?.work(video, d, client: client, choice: choice)
+        }, fraction: 0, status: "Wartet …", failed: false, waiting: true)
+        order.removeAll { $0 == id }
+        if now {
+            order.insert(id, at: 0)
+            launch(id)
+        } else {
+            order.append(id)
+            changed()
+            pump()
+        }
+    }
+
+    /// Again after an error (at the front of the queue)
+    func retry(_ id: String) {
+        guard active[id]?.failed == true else { return }
+        setCancelled(id, false)
+        active[id]?.failed = false
+        active[id]?.waiting = true
+        active[id]?.fraction = 0
+        active[id]?.status = "Wartet …"
+        moveToFront(id)
+    }
+
+    private func work(_ video: Video, _ d: VideoDetails, client: String, choice: Choice) {
+        let id = video.videoId
         // a little more time when the app goes to the background meanwhile
         var task = UIBackgroundTaskIdentifier.invalid
         task = UIApplication.shared.beginBackgroundTask(withName: "download") {
@@ -193,18 +313,25 @@ final class Downloads {
         }
         run(video, choice, client: client) { result in
             DispatchQueue.main.async {
-                switch result {
-                case .success(let item):
-                    self.active[id] = nil
-                    self.items.removeAll { $0.video.videoId == id }
-                    self.items.insert(item, at: 0)
-                    self.save()
-                    self.changed()
-                case .failure(let e):
-                    if !self.isCancelled(id) { self.fail(id, e.localizedDescription) }
+                if self.isCancelled(id) || self.active[id] == nil {
+                    // cancelled meanwhile: throw away what came
+                    if case .success(let item) = result { try? FileManager.default.removeItem(at: self.fileURL(item)) }
+                } else {
+                    switch result {
+                    case .success(let item):
+                        self.active[id] = nil
+                        self.order.removeAll { $0 == id }
+                        self.items.removeAll { $0.video.videoId == id }
+                        self.items.insert(item, at: 0)
+                        self.save()
+                        self.changed()
+                    case .failure(let e):
+                        self.fail(id, e.localizedDescription)
+                    }
                 }
                 if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
                 task = .invalid
+                self.pump()
             }
         }
     }
@@ -231,9 +358,30 @@ final class Downloads {
         let id = video.videoId
         let name = Downloads.fileName(video.title, id)
         let made: (URL) -> DownloadItem = { target in
-            let size = (try? FileManager.default.attributesOfItem(atPath: target.path))?[.size] as? Int64 ?? 0
-            return DownloadItem(video: video, label: choice.label, file: target.lastPathComponent, bytes: size,
-                                date: Date().timeIntervalSince1970)
+            return DownloadItem(video: video, label: choice.label, file: target.lastPathComponent,
+                                bytes: Downloads.size(of: target), date: Date().timeIntervalSince1970)
+        }
+        // ③: iOS loads YouTube's HLS itself into an offline package
+        if let master = choice.hls {
+            DispatchQueue.main.async {
+                HLSDownloads.shared.start(id: id, title: video.title, master: master, progress: { f in
+                    self.progress(id, f * 0.99, "\(Int(f * 100)) % geladen (③ Web-HLS)")
+                }, done: { r in
+                    switch r {
+                    case .failure(let e): done(.failure(e))
+                    case .success(let location):
+                        // path below the app folder: the folder's id changes with app updates
+                        let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path
+                        var path = location.standardizedFileURL.path
+                        if path.hasPrefix("/private" + home) { path = String(path.dropFirst(8)) }
+                        guard path.hasPrefix(home) else { return done(.failure(APIError.message("Ablage unbekannt: " + path))) }
+                        let rel = String(path.dropFirst(home.count + 1))
+                        done(.success(DownloadItem(video: video, label: choice.label, file: "hls:" + rel,
+                                                   bytes: Downloads.size(of: location), date: Date().timeIntervalSince1970)))
+                    }
+                })
+            }
+            return
         }
         // Android MP4: one file
         if let u = choice.muxed {
@@ -398,16 +546,26 @@ final class Downloads {
 }
 
 extension UIViewController {
-    /// ⬇ below a video or in the ⋮ menu: choose the quality (with size), or cancel / delete
+    /// ⬇ below a video or in the ⋮ menu: choose the quality (with size), or cancel / delete / priority
     func showDownloadMenu(_ v: Video) {
         let dl = Downloads.shared
         if let a = dl.active[v.videoId] {
             var entries: [MenuEntry] = []
+            let title: String
             if a.failed {
-                entries.append(MenuEntry("Erneut versuchen (\(a.label))", icon: "⬇") { a.retry() })
+                title = "Fehler: " + a.status
+                entries.append(MenuEntry("Erneut versuchen (\(a.label))", icon: "⬇") { dl.retry(v.videoId) })
+            } else if a.waiting {
+                title = "Wartet – Platz \(dl.queuePosition(v.videoId) ?? 1) (\(a.label))"
+                entries.append(MenuEntry("Sofort starten", icon: "⚡") { dl.startNow(v.videoId) })
+                if (dl.queuePosition(v.videoId) ?? 1) > 1 {
+                    entries.append(MenuEntry("Als Nächstes laden", icon: "⬇") { dl.moveToFront(v.videoId) })
+                }
+            } else {
+                title = "Lädt (\(a.label)): \(Int(a.fraction * 100)) % · " + a.status
             }
             entries.append(MenuEntry("Download abbrechen", icon: "✕") { dl.cancel(v.videoId) })
-            presentMenu(entries, title: a.failed ? "Fehler: " + a.status : "Lädt: " + a.status)
+            presentMenu(entries, title: title)
             return
         }
         if let item = dl.item(v.videoId) {
@@ -429,17 +587,114 @@ extension UIViewController {
                     self.present(a, animated: true, completion: nil)
                 case .success(let (d, client, list)):
                     let remembered = UserDefaults.standard.string(forKey: "downloadQuality")
-                    let entries = list.map { c in
-                        MenuEntry(c.label, icon: "⬇", detail: "ca. " + ByteCountFormatter.string(fromByteCount: c.bytes, countStyle: .file),
-                                  checked: c.label == remembered) {
+                    let busy = !dl.active.isEmpty
+                    let source = client == Downloads.hlsClient ? StreamSource.potoken.title
+                        : client == "SERVER" ? StreamSource.server.title
+                        : client == "ANDROID_VR" ? StreamSource.vr.title : "Android (MP4)"
+                    var entries: [MenuEntry] = []
+                    // one tap: the remembered quality (or the best up to 720p), right away, past the queue
+                    let quick = list.first { $0.label == remembered }
+                        ?? list.first { !$0.isAudioOnly && (Int($0.label.prefix { $0.isNumber }) ?? 0) <= 720 }
+                        ?? list[0]
+                    entries.append(MenuEntry("Sofort herunterladen (\(quick.label))", icon: "⚡",
+                                             detail: "ca. " + ByteCountFormatter.string(fromByteCount: quick.bytes, countStyle: .file)) {
+                        UserDefaults.standard.set(quick.label, forKey: "downloadQuality")
+                        dl.start(v, d, client: client, choice: quick, now: true)
+                    })
+                    for c in list {
+                        entries.append(MenuEntry(c.label, icon: "⬇", detail: "ca. " + ByteCountFormatter.string(fromByteCount: c.bytes, countStyle: .file),
+                                                 checked: c.label == remembered) {
                             UserDefaults.standard.set(c.label, forKey: "downloadQuality")
                             dl.start(v, d, client: client, choice: c)
-                        }
+                        })
                     }
-                    self.presentMenu(entries, title: "Herunterladen – Auflösung wählen")
+                    self.presentMenu(entries, title: (busy ? "In die Warteschlange – " : "Herunterladen – ") + "Auflösung wählen (\(source))")
                 }
             }
         }
+    }
+}
+
+// MARK: - ③ HLS downloads (offline package by iOS)
+
+/// Loads YouTube's HLS (Weg ③) with AVAssetDownloadURLSession. The master (only the chosen quality and the
+/// preferred language) is served by the local proxy; playlists and segments come directly from YouTube.
+final class HLSDownloads: NSObject, AVAssetDownloadDelegate {
+    static let shared = HLSDownloads()
+
+    private struct Job {
+        let id: String
+        let task: AVAssetDownloadTask
+        let progress: (Double) -> Void
+        let done: (Result<URL, Error>) -> Void
+        var location: URL?
+    }
+
+    private var jobs: [Int: Job] = [:]
+    private var cleaned = false
+    private lazy var session: AVAssetDownloadURLSession = {
+        let c = URLSessionConfiguration.background(withIdentifier: "youto12.hls")
+        return AVAssetDownloadURLSession(configuration: c, assetDownloadDelegate: self, delegateQueue: OperationQueue.main)
+    }()
+
+    /// main thread
+    func start(id: String, title: String, master: String, progress: @escaping (Double) -> Void,
+               done: @escaping (Result<URL, Error>) -> Void) {
+        if !cleaned {
+            cleaned = true
+            // tasks of an earlier app start nobody waits for any more
+            session.getAllTasks { tasks in
+                DispatchQueue.main.async {
+                    for t in tasks where self.jobs[t.taskIdentifier] == nil { t.cancel() }
+                }
+            }
+        }
+        LocalProxy.shared.checkAlive()
+        guard let url = LocalProxy.shared.registerText(master, name: id + "-download.m3u8") else {
+            return done(.failure(APIError.message("Lokaler Server nicht bereit – bitte nochmal versuchen.")))
+        }
+        guard let task = session.makeAssetDownloadTask(asset: AVURLAsset(url: url), assetTitle: title,
+                                                       assetArtworkData: nil, options: nil) else {
+            return done(.failure(APIError.message("iOS kann diesen Download nicht anlegen.")))
+        }
+        task.taskDescription = id
+        jobs[task.taskIdentifier] = Job(id: id, task: task, progress: progress, done: done, location: nil)
+        task.resume()
+    }
+
+    func cancel(_ id: String) {
+        for (k, j) in jobs where j.id == id {
+            j.task.cancel()
+            if let l = j.location { try? FileManager.default.removeItem(at: l) }
+            jobs[k] = nil
+        }
+    }
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didLoad timeRange: CMTimeRange,
+                    totalTimeRangesLoaded loadedTimeRanges: [NSValue], timeRangeExpectedToLoad: CMTimeRange) {
+        guard let j = jobs[assetDownloadTask.taskIdentifier] else { return }
+        let total = CMTimeGetSeconds(timeRangeExpectedToLoad.duration)
+        guard total > 0 else { return }
+        let loaded = loadedTimeRanges.reduce(0.0) { $0 + CMTimeGetSeconds($1.timeRangeValue.duration) }
+        j.progress(min(1, loaded / total))
+    }
+
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didFinishDownloadingTo location: URL) {
+        if jobs[assetDownloadTask.taskIdentifier] != nil {
+            jobs[assetDownloadTask.taskIdentifier]?.location = location
+        } else {
+            try? FileManager.default.removeItem(at: location)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let j = jobs.removeValue(forKey: task.taskIdentifier) else { return }
+        if let e = error {
+            if let l = j.location { try? FileManager.default.removeItem(at: l) }
+            return j.done(.failure(APIError.message("③ HLS: " + e.localizedDescription)))
+        }
+        guard let l = j.location else { return j.done(.failure(APIError.message("③ HLS: kein Ergebnis"))) }
+        j.done(.success(l))
     }
 }
 
@@ -488,7 +743,7 @@ final class DownloadIndicatorButton: UIButton {
             items.append(barItem)       // to the left of the search (items run right to left)
             nav.setRightBarButtonItems(items, animated: true)
         }
-        let ok = running.filter { !$0.failed }
+        let ok = running.filter { !$0.failed && !$0.waiting }
         let fraction = ok.isEmpty ? 0 : ok.reduce(0) { $0 + $1.fraction } / Double(ok.count)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -532,7 +787,7 @@ final class DownloadProgressViewController: UITableViewController {
     }
 
     @objc private func refresh() {
-        rows = Downloads.shared.active.values.sorted { $0.video.title < $1.video.title }
+        rows = Downloads.shared.ordered
         tableView.reloadData()     // whole table: the number of rows changes
         if rows.isEmpty {
             let l = UILabel()
@@ -615,6 +870,10 @@ final class DownloadProgressCell: UITableViewCell {
         if a.failed {
             detail.text = "Fehler (\(a.label)) – tippen zum Wiederholen"
             detail.textColor = Theme.accent
+        } else if a.waiting {
+            let pos = Downloads.shared.queuePosition(a.video.videoId) ?? 1
+            detail.text = "Wartet – Platz \(pos) (\(a.label)) · tippen: sofort / als Nächstes"
+            detail.textColor = Theme.secondary
         } else {
             detail.text = "\(Int(a.fraction * 100)) % · \(a.label) · " + a.status
             detail.textColor = Theme.secondary

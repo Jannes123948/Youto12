@@ -275,6 +275,39 @@ enum Icons {
         stroke(p, 2.2)
     }
 
+    /// Two arrows in a loop (repeat)
+    static let repeatIcon: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 5, y: 13))
+        p.addLine(to: CGPoint(x: 5, y: 10))
+        p.addArc(withCenter: CGPoint(x: 9, y: 10), radius: 4, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
+        p.addLine(to: CGPoint(x: 20, y: 6))
+        p.move(to: CGPoint(x: 17, y: 3))
+        p.addLine(to: CGPoint(x: 20, y: 6))
+        p.addLine(to: CGPoint(x: 17, y: 9))
+        p.move(to: CGPoint(x: 21, y: 13))
+        p.addLine(to: CGPoint(x: 21, y: 16))
+        p.addArc(withCenter: CGPoint(x: 17, y: 16), radius: 4, startAngle: 0, endAngle: .pi / 2, clockwise: true)
+        p.addLine(to: CGPoint(x: 6, y: 20))
+        p.move(to: CGPoint(x: 9, y: 17))
+        p.addLine(to: CGPoint(x: 6, y: 20))
+        p.addLine(to: CGPoint(x: 9, y: 23))
+        stroke(p, 2.1)
+    }
+
+    /// Lightning (download now)
+    static let bolt: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 15, y: 2))
+        p.addLine(to: CGPoint(x: 6, y: 14.5))
+        p.addLine(to: CGPoint(x: 12.5, y: 14.5))
+        p.addLine(to: CGPoint(x: 10.5, y: 24))
+        p.addLine(to: CGPoint(x: 20, y: 11))
+        p.addLine(to: CGPoint(x: 13.5, y: 11))
+        p.close()
+        p.fill()
+    }
+
     /// Menu symbol for the short text codes used in `MenuEntry.icon`
     static func menu(_ code: String) -> UIImage? {
         switch code {
@@ -287,6 +320,8 @@ enum Icons {
         case "↗︎", "↗": return share
         case "👤": return person
         case "⬇": return download
+        case "🔁": return repeatIcon
+        case "⚡": return bolt
         case "✕": return close
         default: return nil
         }

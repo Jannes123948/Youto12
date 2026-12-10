@@ -421,8 +421,15 @@ final class PlayerManager: NSObject {
         }
     }
 
+    /// Video that repeats at its end (⚙ → Wiederholen), nil = off
+    var repeatVideoId: String?
+
     @objc private func itemDidEnd(_ n: Notification) {
         guard let item = n.object as? AVPlayerItem, item == player.currentItem, let d = current else { return }
+        if repeatVideoId == d.video.videoId {
+            player.seek(to: .zero) { [weak self] _ in self?.player.play() }
+            return
+        }
         Store.shared.updatePosition(d.video.videoId, 0)
         updateNowPlaying()
     }
