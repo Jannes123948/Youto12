@@ -7,7 +7,9 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
     var videos: [Video] = []
     /// Shorts-Reihe im Feed (leer = keine)
     var shelf: [Video] = []
-    let shelfRow = 2
+    /// the Shorts row below all videos (offline start page, downloads) instead of after the second one
+    var shelfBelow: Bool { return false }
+    var shelfRow: Int { return shelfBelow ? videos.count : 2 }
     var nextPage = 1
     var canLoadMore = false
     private(set) var isLoading = false
@@ -94,7 +96,9 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
                 }
                 self.nextPage = page + 1
                 self.canLoadMore = self.pagingEnabled && !new.isEmpty
-                self.showMessage(self.videos.isEmpty ? self.emptyMessage : nil, loading: false)
+                // empty only without rows (offline the Shorts row can stand alone)
+                let empty = self.tableView(self.table, numberOfRowsInSection: 0) == 0
+                self.showMessage(empty ? self.emptyMessage : nil, loading: false)
             case .failure(let error):
                 self.canLoadMore = false
                 if reset {
@@ -116,7 +120,7 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
 
     // MARK: Index-Umrechnung (Shorts-Reihe)
 
-    private var hasShelf: Bool { return !shelf.isEmpty && videos.count >= shelfRow }
+    private var hasShelf: Bool { return !shelf.isEmpty && (shelfBelow || videos.count >= shelfRow) }
 
     func isShelfRow(_ row: Int) -> Bool { return hasShelf && row == shelfRow }
 

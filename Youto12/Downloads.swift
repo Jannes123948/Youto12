@@ -1,5 +1,42 @@
 import UIKit
 import AVFoundation
+import Network
+
+extension Notification.Name {
+    static let networkChanged = Notification.Name("networkChanged")
+}
+
+/// Online or not (Network.framework, iOS 12): offline the start page shows the downloads.
+final class NetState {
+    static let shared = NetState()
+    private let monitor = NWPathMonitor()
+    private(set) var online = true
+
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let now = path.status == .satisfied
+            DispatchQueue.main.async {
+                guard let self = self, self.online != now else { return }
+                self.online = now
+                NotificationCenter.default.post(name: .networkChanged, object: nil)
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "netstate"))
+    }
+
+    func start() {}
+
+    /// errors that mean "no internet" (also when the path monitor has not noticed it yet)
+    static func isOffline(_ e: Error) -> Bool {
+        let codes: [Int] = [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
+                            NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed, NSURLErrorTimedOut,
+                            NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff]
+        let ns = e as NSError
+        if ns.domain == NSURLErrorDomain && codes.contains(ns.code) { return true }
+        let t = e.localizedDescription.lowercased()
+        return t.contains("offline") || t.contains("internetverbindung") || t.contains("not connected")
+    }
+}
 
 extension Notification.Name {
     /// A download started, progressed, finished, failed or was deleted
@@ -147,6 +184,43 @@ final class Downloads {
         return items.first { $0.video.videoId == videoId }
     }
 
+    /// folder "Videos" (videos, music …) and folder "Shorts"
+    var videoItems: [DownloadItem] { return items.filter { $0.video.isShort != true } }
+    var shortItems: [DownloadItem] { return items.filter { $0.video.isShort == true } }
+
+    // MARK: Thumbnails (also offline)
+
+    static var thumbFolder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("thumbs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        return dir
+    }
+
+    /// stored copy of an i.ytimg.com picture of a downloaded video ("<id>-hqdefault.jpg")
+    static func thumbFile(for url: URL) -> URL? {
+        guard url.host == "i.ytimg.com" else { return nil }
+        let parts = url.pathComponents         // ["/", "vi", "<id>", "hqdefault.jpg"]
+        guard parts.count >= 4 else { return nil }
+        return thumbFolder.appendingPathComponent(parts[2] + "-" + parts[3])
+    }
+
+    private func saveThumbs(_ v: Video) {
+        for u in [v.thumbnailURL, v.largeThumbnailURL, v.portraitThumbnailURL].compactMap({ $0 }) {
+            guard let f = Downloads.thumbFile(for: u) else { continue }
+            session.dataTask(with: u) { data, response, _ in
+                guard let data = data, (response as? HTTPURLResponse)?.statusCode == 200, UIImage(data: data) != nil else { return }
+                try? data.write(to: f)
+            }.resume()
+        }
+    }
+
+    private func removeThumbs(_ v: Video) {
+        for u in [v.thumbnailURL, v.largeThumbnailURL, v.portraitThumbnailURL].compactMap({ $0 }) {
+            if let f = Downloads.thumbFile(for: u) { try? FileManager.default.removeItem(at: f) }
+        }
+    }
+
     func fileURL(_ item: DownloadItem) -> URL {
         return Downloads.fileURL(file: item.file)
     }
@@ -198,6 +272,7 @@ final class Downloads {
         cancel(videoId)
         if let i = items.firstIndex(where: { $0.video.videoId == videoId }) {
             try? FileManager.default.removeItem(at: fileURL(items[i]))
+            removeThumbs(items[i].video)
             items.remove(at: i)
             save()
         }
@@ -253,7 +328,8 @@ final class Downloads {
 
     /// The qualities this video can be downloaded in, with sizes (main thread).
     func choices(for video: Video, done: @escaping (Result<(VideoDetails, String, [Choice]), Error>) -> Void) {
-        InnerTube.shared.downloadSource(video.videoId) { r in
+        InnerTube.shared.downloadSource(video.videoId, short: video.isShort == true,
+                                        length: video.lengthSeconds) { r in
             switch r {
             case .failure(let e):
                 done(.failure(e))
@@ -384,6 +460,7 @@ final class Downloads {
                     switch result {
                     case .success(var item):
                         if wantDesc || wantLikes || wantSubs { item.info = info }
+                        self.saveThumbs(item.video)
                         self.active[id] = nil
                         self.order.removeAll { $0 == id }
                         self.items.removeAll { $0.video.videoId == id }

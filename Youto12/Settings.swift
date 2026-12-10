@@ -101,7 +101,7 @@ enum Settings {
         var title: String {
             switch self {
             // same names as the ways in "Wiedergabe-Weg"
-            case .auto: return "Automatisch (Android-VR → Pi → ③ → Android)"
+            case .auto: return "Automatisch (③ → Android-VR → Pi → Android)"
             case .vr: return StreamSource.vr.title
             case .server: return StreamSource.server.title
             case .potoken: return StreamSource.potoken.title

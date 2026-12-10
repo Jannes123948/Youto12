@@ -25,6 +25,12 @@ final class ImageLoader {
             done(img)
             return nil
         }
+        // downloaded video: its stored picture (also without internet)
+        if let f = Downloads.thumbFile(for: url), let data = try? Data(contentsOf: f), let img = UIImage(data: data) {
+            cache.setObject(img, forKey: url as NSURL, cost: data.count)
+            done(img)
+            return nil
+        }
         let task = session.dataTask(with: url) { [weak self] data, _, _ in
             var image: UIImage?
             if let data = data, let img = UIImage(data: data) {

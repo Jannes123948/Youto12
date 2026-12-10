@@ -912,7 +912,10 @@ final class InnerTube {
     /// Streams for a download (main thread): separate tracks (DASH) whose files can be loaded completely
     /// without PO token – Android-VR, else the own server (Pi), else Android's single MP4 (360p).
     /// Result: details + client name (for fresh URLs when YouTube refuses a part).
-    func downloadSource(_ id: String, done: @escaping (Result<(VideoDetails, String), Error>) -> Void) {
+    /// `short`: Shorts also try the Android client's tracks (Android-VR refuses Shorts; Android's streams stop
+    /// after about a minute, so only for short ones).
+    func downloadSource(_ id: String, short: Bool = false, length: Int? = nil,
+                        done: @escaping (Result<(VideoDetails, String), Error>) -> Void) {
         let main: (Result<(VideoDetails, String), Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
         /// a source: on success it calls `main` itself, otherwise `next` with the reason
@@ -963,14 +966,31 @@ final class InnerTube {
                 }
             }
         }
-        // the chosen source first, then the others (user 12/2026: "③" chosen → every download failed)
+        // Android client's own tracks (Shorts up to about a minute load completely)
+        let android: Step = { next in
+            self.post("player", self.android, body) { r in
+                switch r {
+                case .success(let j):
+                    if let why = InnerTube.unplayableReason(j) { return next("Android: " + why) }
+                    guard var d = InnerTube.parsePlayer(j, id: id), !d.dash.isEmpty else { return next("Android: keine Spuren") }
+                    d.hlsURL = nil
+                    d.muxedURL = nil
+                    main(.success((d, "ANDROID")))
+                case .failure(let e):
+                    next("Android: " + e.localizedDescription)
+                }
+            }
+        }
+        // the chosen source first, then the others (user 12/2026: "③" chosen → every download failed).
+        // Automatic = ③ first (user: works best for videos and Shorts), then Android-VR, Pi, Android.
         let pi: [Step] = ServerCheck.reachable ? [server] : []
+        let shortAndroid: [Step] = short && (length ?? 0) <= 55 ? [android] : []
+        let rest: [Step] = short ? shortAndroid + pi + [vr, mp4] : [vr] + pi + [mp4]
         let steps: [Step]
         switch Settings.downloadSource {
-        case .auto: steps = [vr] + pi + [po, mp4]
-        case .vr: steps = [vr] + pi + [po, mp4]
-        case .server: steps = [server, vr, po, mp4]
-        case .potoken: steps = [po, vr] + pi + [mp4]
+        case .auto, .potoken: steps = [po] + rest
+        case .vr: steps = [vr] + shortAndroid + pi + [po, mp4]
+        case .server: steps = [server] + shortAndroid + [po, vr, mp4]
         }
         func run(_ rest: ArraySlice<Step>, _ reasons: [String]) {
             guard let step = rest.first else {

@@ -275,6 +275,20 @@ enum Icons {
         stroke(p, 2.2)
     }
 
+    /// Folder (downloads)
+    static let folder: UIImage = make {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 3, y: 7))
+        p.addLine(to: CGPoint(x: 3, y: 21))
+        p.addLine(to: CGPoint(x: 23, y: 21))
+        p.addLine(to: CGPoint(x: 23, y: 9))
+        p.addLine(to: CGPoint(x: 12, y: 9))
+        p.addLine(to: CGPoint(x: 10, y: 6))
+        p.addLine(to: CGPoint(x: 4, y: 6))
+        p.close()
+        stroke(p, 2)
+    }
+
     /// Two arrows in a loop (repeat)
     static let repeatIcon: UIImage = make {
         let p = UIBezierPath()

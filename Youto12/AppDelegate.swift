@@ -29,6 +29,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         AudioTracks.preference = Settings.audioLanguage
         ServerCheck.refresh()
         LocalProxy.shared.start()
+        NetState.shared.start()
         Theme.apply()
         PlayerManager.activateAudio(active: false)
         let w = UIWindow(frame: UIScreen.main.bounds)

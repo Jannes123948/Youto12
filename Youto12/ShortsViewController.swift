@@ -15,6 +15,7 @@ final class ShortCell: UICollectionViewCell {
     private let channelButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
     private let audioButton = UIButton(type: .system)
+    private let downloadButton = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .whiteLarge)
     private let messageLabel = UILabel()
     private let pausedLabel = UILabel()
@@ -23,6 +24,7 @@ final class ShortCell: UICollectionViewCell {
     var onChannel: (() -> Void)?
     var onShare: ((UIView) -> Void)?
     var onAudio: (() -> Void)?
+    var onDownload: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -50,7 +52,7 @@ final class ShortCell: UICollectionViewCell {
             l.shadowOffset = CGSize(width: 0, height: 1)
         }
 
-        for b in [favButton, channelButton, shareButton, audioButton] {
+        for b in [favButton, channelButton, shareButton, audioButton, downloadButton] {
             b.setTitleColor(.white, for: .normal)
             b.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
             b.titleLabel?.numberOfLines = 2
@@ -70,8 +72,11 @@ final class ShortCell: UICollectionViewCell {
         audioButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
         audioButton.addTarget(self, action: #selector(audioTapped), for: .touchUpInside)
         audioButton.isHidden = true
+        Icons.set(downloadButton, Icons.download)
+        downloadButton.tintColor = .white
+        downloadButton.addTarget(self, action: #selector(downloadTapped), for: .touchUpInside)
 
-        let buttons = UIStackView(arrangedSubviews: [audioButton, favButton, channelButton, shareButton])
+        let buttons = UIStackView(arrangedSubviews: [audioButton, favButton, channelButton, shareButton, downloadButton])
         buttons.axis = .vertical
         buttons.spacing = 14
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -184,6 +189,13 @@ final class ShortCell: UICollectionViewCell {
     @objc private func channelTapped() { onChannel?() }
     @objc private func shareTapped() { onShare?(shareButton) }
     @objc private func audioTapped() { onAudio?() }
+    @objc private func downloadTapped() { onDownload?() }
+
+    /// downloaded: green tick on the button
+    func setDownloaded(_ done: Bool) {
+        downloadButton.backgroundColor = done ? UIColor(red: 0.1, green: 0.5, blue: 0.2, alpha: 0.85)
+                                              : UIColor(white: 0.15, alpha: 0.7)
+    }
 }
 
 // MARK: - Shorts-Player
@@ -629,6 +641,8 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
     /// Android-VR refuses all Shorts anyway, and only our own HLS lets us preload the first 10 s into the proxy.
     /// Step 1 = the normal path (never the web player), step 2 = Android client MP4 360p.
     private static func fetch(_ id: String, step: Int, done: @escaping (Result<VideoDetails, Error>) -> Void) {
+        // downloaded: the file (also without internet)
+        if Downloads.shared.item(id) != nil { return InnerTube.shared.player(id, done: done) }
         switch step {
         case 0:
             InnerTube.shared.playerAlternative(id, step: 1) { r in
@@ -683,7 +697,8 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             ShortsViewController.fetch(id, step: step) { [weak self] r in
                 guard let self = self else { return }
                 self.preparing.remove(key)
-                guard case .success(let d) = r, d.master != nil || d.muxedURL != nil || d.hlsURL != nil else { return }
+                guard case .success(let d) = r, d.master != nil || d.muxedURL != nil || d.hlsURL != nil
+                    || d.offlineURL != nil else { return }
                 // load the first 10 seconds into memory already
                 if let m = d.master {
                     m.preferStart(maxHeight: 720)
@@ -899,6 +914,13 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             self.openChannel(id: id, name: self.items[indexPath.item].author ?? "")
         }
         cell.onAudio = { [weak self] in self?.chooseAudio() }
+        cell.setDownloaded(Downloads.shared.item(v.videoId) != nil)
+        cell.onDownload = { [weak self] in
+            guard let self = self, indexPath.item < self.items.count else { return }
+            var item = self.items[indexPath.item]
+            item.isShort = true                  // lands in the folder "Shorts"
+            self.showDownloadMenu(item)
+        }
         cell.onShare = { [weak self] src in
             guard let self = self, indexPath.item < self.items.count, let url = self.items[indexPath.item].shareURL else { return }
             let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)

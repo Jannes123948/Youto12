@@ -12,6 +12,18 @@ final class HomeViewController: VideoListViewController {
     private var continuation: String?
     /// New videos wanted while the list is on screen: reload when it appears again
     private var refreshPending = false
+    /// no internet: downloaded videos, below them the downloaded Shorts
+    private var offline = false
+    private lazy var offlineHeader: UILabel = {
+        let l = UILabel(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 44))
+        l.text = "Offline – deine heruntergeladenen Videos"
+        l.textAlignment = .center
+        l.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
+        l.textColor = Theme.secondary
+        return l
+    }()
+
+    override var shelfBelow: Bool { return offline }
 
     override var tracksShown: Bool { return true }
 
@@ -24,6 +36,31 @@ final class HomeViewController: VideoListViewController {
         table.tableHeaderView = chips
         NotificationCenter.default.addObserver(self, selector: #selector(categoryChanged), name: .accountChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(feedRefresh(_:)), name: .feedRefresh, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(networkChanged), name: .networkChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(downloadsChanged), name: .downloadsChanged, object: nil)
+    }
+
+    /// back online: the normal start page again; gone offline: the downloads
+    @objc private func networkChanged() {
+        if NetState.shared.online == offline { categoryChanged() }
+    }
+
+    @objc private func downloadsChanged() {
+        if offline && view.window != nil { reload() }
+    }
+
+    /// the downloads as start page (videos as tiles, Shorts as row below them)
+    private func showOffline(_ done: @escaping (Result<[Video], Error>) -> Void) {
+        offline = true
+        continuation = nil
+        table.tableHeaderView = offlineHeader
+        let dl = Downloads.shared
+        shelf = dl.shortItems.map { var v = $0.video; v.isShort = true; return v }
+        let list = dl.videoItems.map { $0.video }
+        if list.isEmpty && shelf.isEmpty {
+            return done(.failure(APIError.message("Keine Internetverbindung und noch nichts heruntergeladen.")))
+        }
+        done(.success(list))
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -60,10 +97,26 @@ final class HomeViewController: VideoListViewController {
     override var pagingEnabled: Bool { return continuation != nil }
 
     override var emptyMessage: String {
-        return "Keine Videos gefunden. Zum erneut Laden nach unten ziehen."
+        return offline ? "Noch keine Videos heruntergeladen." : "Keine Videos gefunden. Zum erneut Laden nach unten ziehen."
     }
 
     override func fetch(page: Int, done: @escaping (Result<[Video], Error>) -> Void) {
+        if page == 1 && !NetState.shared.online { return showOffline(done) }
+        if page == 1 && offline {
+            offline = false
+            table.tableHeaderView = chips
+        }
+        // a request without internet fails: show the downloads instead of an error
+        let done: (Result<[Video], Error>) -> Void = { [weak self] r in
+            if page == 1, case .failure(let e) = r, NetState.isOffline(e), let self = self, !Downloads.shared.items.isEmpty {
+                return self.showOffline(done)
+            }
+            done(r)
+        }
+        fetchOnline(page: page, done: done)
+    }
+
+    private func fetchOnline(page: Int, done: @escaping (Result<[Video], Error>) -> Void) {
         let query = HomeViewController.categories[chips.selected].1
         guard let q = query else {
             fetchPersonal(page: page, done: done)
