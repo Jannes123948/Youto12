@@ -289,6 +289,13 @@ final class Downloads {
                         list.append(Choice(label: Downloads.audioLabel, bytes: Int64(bw) * Int64(length) / 8, video: nil,
                                            audio: nil, muxed: nil, hls: text, hlsDirect: direct, hlsBitrate: 0,
                                            hlsProxyFirst: several))
+                    } else if let v = m.variants.filter({ $0.height >= 360 }).min(by: { $0.bandwidth < $1.bandwidth })
+                                ?? m.variants.min(by: { $0.bandwidth < $1.bandwidth }) {
+                        // YouTube's HLS without a separate sound track (picture and sound together): the smallest
+                        // quality from 360p on (good sound, 128 kbit/s), played as sound only with the cover picture
+                        list.append(Choice(label: Downloads.audioLabel, bytes: Int64(v.bandwidth) * Int64(length) / 8,
+                                           video: nil, audio: nil, muxed: nil, hls: m.playlist(label: v.label),
+                                           hlsDirect: d.hlsURL, hlsBitrate: v.bandwidth, hlsProxyFirst: several))
                     }
                 } else if let a = audio {
                     for v in byLabel.values.sorted(by: { (min($0.width, $0.height), $0.bitrate) > (min($1.width, $1.height), $1.bitrate) }) {
