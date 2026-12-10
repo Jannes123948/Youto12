@@ -36,6 +36,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         w.rootViewController = MainTabBarController()
         w.makeKeyAndVisible()
         window = w
+        // layout test in the simulator (workflow layouttest.yml): start with "-openVideo <id>"
+        if let id = UserDefaults.standard.string(forKey: "openVideo"), !id.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                var v = Video(videoId: id, title: "Layout-Test")
+                v.author = "Testkanal"
+                (w.rootViewController as? MainTabBarController)?.play(v)
+            }
+        }
         return true
     }
 }

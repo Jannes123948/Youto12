@@ -59,7 +59,12 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     /// web player kept loaded (invisible, stopped) after the hand-over, for a fast next video
     private var parkedWeb: WebPlayerView?
     private var lastWebSave = Date.distantPast
-    private let stripHeight: CGFloat = 40
+    private enum Layout {
+        /// space between the status bar and ⌄
+        static let collapseGap: CGFloat = 6
+        /// height of the row with ⌄ above the video
+        static let collapseHeight: CGFloat = 34
+    }
     private var pm: PlayerManager { return PlayerManager.shared }
 
     init(video: Video) {
@@ -84,7 +89,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
         Icons.set(gearButton, Icons.settings)
         gearButton.addTarget(self, action: #selector(gearTapped), for: .touchUpInside)
-        for b in [collapseButton, gearButton] {
+        topStrip.addSubview(collapseButton)
+        for b in [gearButton] {
             b.tintColor = .white
             b.imageEdgeInsets = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
             b.backgroundColor = UIColor(white: 0, alpha: 0.45)
@@ -136,7 +142,6 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         videoTap = UITapGestureRecognizer(target: self, action: #selector(expandTapped))
         videoTap.isEnabled = false
         videoBox.addGestureRecognizer(videoTap)
-        videoBox.addSubview(collapseButton)
         videoBox.addSubview(gearButton)
         // a tap shows/hides AVKit's controls; ⌄ and ⚙ follow them
         let inlineTap = UITapGestureRecognizer(target: self, action: #selector(inlineTapped))
@@ -252,13 +257,15 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             miniBlur.isHidden = true
             collapseButton.isHidden = false
             gearButton.isHidden = false
-            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: safe.top)
+            // ⌄ just above the video, a little below the status bar; the video moves down by that much
+            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: safe.top + Layout.collapseGap + Layout.collapseHeight)
+            collapseButton.frame = CGRect(x: 6 + safe.left, y: safe.top + Layout.collapseGap,
+                                          width: 48, height: Layout.collapseHeight)
             let available = h - topStrip.frame.maxY - 120
             let vh = min((w * 9 / 16).rounded(), max(available, 160))
             videoBox.frame = CGRect(x: 0, y: topStrip.frame.maxY, width: w, height: vh)
             // below AVKit's top row (full screen / picture in picture / volume), at the sides of ▶
             let by = min(50, max(4, vh / 2 - 60))
-            collapseButton.frame = CGRect(x: 8 + safe.left, y: by, width: 44, height: 44)
             gearButton.frame = CGRect(x: w - 52 - safe.right, y: by, width: 44, height: 44)
             table.frame = CGRect(x: 0, y: videoBox.frame.maxY, width: w, height: h - videoBox.frame.maxY)
         }
@@ -688,14 +695,13 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     @objc private func inlineTapped() {
         guard !isMini else { return }
-        setInlineControls(visible: collapseButton.alpha < 0.5)
+        setInlineControls(visible: gearButton.alpha < 0.5)
     }
 
     /// Like AVKit's controls: hidden 3.5 s after showing while the video plays, stay while paused
     private func setInlineControls(visible: Bool) {
         inlineHide?.cancel()
         UIView.animate(withDuration: 0.2) {
-            self.collapseButton.alpha = visible ? 1 : 0
             self.gearButton.alpha = visible ? 1 : 0
         }
         guard visible else { return }
@@ -710,7 +716,6 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     private func keepControlsOnTop() {
-        videoBox.bringSubviewToFront(collapseButton)
         videoBox.bringSubviewToFront(gearButton)
     }
 

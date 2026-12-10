@@ -1,0 +1,67 @@
+name: Layout-Test (Simulator-Bildschirmfotos)
+
+# Baut die App für den Simulator, öffnet ein Video und macht Bildschirmfotos auf
+# iPhone SE 3 (375×667 wie iPhone 6/7/8) und iPhone 12 Pro (390×844 mit Notch).
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: Video-ID
+        default: dQw4w9WgXcQ
+
+jobs:
+  shots:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode auswählen
+        run: |
+          XC=$(ls -d /Applications/Xcode_16.*.app 2>/dev/null | sort -t. -k2 -n | tail -n1 || true)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+
+      - name: Signatur-Löser umwandeln
+        run: sh tools/solver/build.sh
+
+      - name: Build für den Simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Youto12.xcodeproj -target Youto12 -configuration Debug \
+            -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > build.log 2>&1 || true
+          grep -E "error:|BUILD" build.log || true
+          test -d build/Debug-iphonesimulator/Youto12.app
+
+      - name: Bildschirmfotos
+        run: |
+          mkdir -p shots
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
+          echo "Laufzeit: $RT"
+          VID="${{ github.event.inputs.video }}"
+          for DEV in "iPhone SE (3rd generation)" "iPhone 12 Pro"; do
+            NAME=$(echo "$DEV" | tr -cd 'A-Za-z0-9')
+            UDID=$(xcrun simctl create "t-$NAME" "$DEV" "$RT")
+            xcrun simctl boot "$UDID"
+            xcrun simctl bootstatus "$UDID" -b > /dev/null
+            xcrun simctl status_bar "$UDID" override --time 9:41 || true
+            xcrun simctl install "$UDID" build/Debug-iphonesimulator/Youto12.app
+            xcrun simctl launch "$UDID" com.youto12.app -openVideo "$VID"
+            sleep 4
+            xcrun simctl io "$UDID" screenshot "shots/$NAME-1-start.png"
+            sleep 10
+            xcrun simctl io "$UDID" screenshot "shots/$NAME-2-spaeter.png"
+            xcrun simctl shutdown "$UDID" || true
+          done
+          ls -l shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layout-shots
+          path: shots
+
+      - name: Build-Log bei Fehler
+        if: failure()
+        run: grep -n -B2 -A6 "error:" build.log | head -100 || true
