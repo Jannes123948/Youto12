@@ -397,6 +397,8 @@ extension InnerTube {
                   let start = master.ordered.first else {
                 return next("Liste HTTP \(code)")
             }
+            // check switched off (Einstellungen): start at once, a 403 while playing reloads with tokens
+            if !Settings.poCheck { return done((url, master, name + ", ungeprüft"), tried) }
             // every quality (YouTube sometimes refuses single ones, e.g. only 144p), and the sound
             var targets: [(String, String)] = []
             var seen = Set<String>()

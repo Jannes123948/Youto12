@@ -178,6 +178,13 @@ enum Settings {
         set { d.set(newValue.rawValue, forKey: "quality") }
     }
 
+    /// ③: check every quality before playing (slower, but refused qualities are left out); off = start at once,
+    /// a refusal while playing reloads with tokens
+    static var poCheck: Bool {
+        get { return d.object(forKey: "poCheck") as? Bool ?? true }
+        set { d.set(newValue, forKey: "poCheck") }
+    }
+
     static var backgroundAudio: Bool {
         get { return d.bool(forKey: "backgroundAudio") }
         set { d.set(newValue, forKey: "backgroundAudio") }

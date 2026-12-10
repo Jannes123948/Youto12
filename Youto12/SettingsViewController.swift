@@ -3,7 +3,7 @@ import UIKit
 final class SettingsViewController: UITableViewController {
     private enum Row {
         case login, pasteCookies, account, importSubs, logout
-        case quality, background, streamSource, server, audioLanguage, downloadSource
+        case quality, background, streamSource, server, audioLanguage, downloadSource, poCheck
         case region, saveHistory, clearSearches, clearHistory
         case version
     }
@@ -20,8 +20,8 @@ final class SettingsViewController: UITableViewController {
     private let baseSections: [(title: String, rows: [Row], footer: String?)] = [
         ("Downloads", [.downloadSource],
          "Automatisch: Android-VR, sonst dein Server (④), sonst ③ (angemeldet), sonst Android (nur bei kurzen Videos vollständig). Android-VR und ④ ergeben eine MP4-Datei (auch in der Dateien-App), ③ ein Offline-Paket, das nur in Youto12 abspielt. Musikvideos lehnt Android-VR oft ab – dann hilft ③."),
-        ("Wiedergabe", [.quality, .audioLanguage, .background, .streamSource, .server],
-         "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst.\n\nWiedergabe-Weg (auch im Video unter ⚙ umschaltbar):\n① Web-Player: YouTubes eigener Player, kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe und Qualitätswahl.\n② TV-Client: entschlüsselt die Signaturen selbst, kein PO-Token nötig (Test).\n③ PO-Token: lässt YouTubes Bot-Prüfung laufen und hängt das Token an die Streams (Test).\n④ Eigener Server: Invidious auf deinem PC/Raspberry Pi, z. B. http://192.168.1.20:3000."),
+        ("Wiedergabe", [.quality, .audioLanguage, .background, .streamSource, .poCheck, .server],
+         "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst.\n\nWiedergabe-Weg (auch im Video unter ⚙ umschaltbar):\n① Web-Player: YouTubes eigener Player, kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe und Qualitätswahl.\n② TV-Client: entschlüsselt die Signaturen selbst, kein PO-Token nötig (Test).\n③ PO-Token: lässt YouTubes Bot-Prüfung laufen und hängt das Token an die Streams (Test).\n④ Eigener Server: Invidious auf deinem PC/Raspberry Pi, z. B. http://192.168.1.20:3000.\n\n③: Qualitätsstufen prüfen – an: vor dem Start wird jede Stufe bei YouTube geprüft, abgelehnte fallen weg (sicherer, aber ein paar Sekunden langsamer). Aus: startet sofort; lehnt YouTube beim Abspielen ab, lädt die App mit Token neu."),
         ("Inhalte", [.region, .saveHistory, .clearSearches, .clearHistory],
          "Ohne Anmeldung basiert „Für dich“ auf der Startseite auf deinem Verlauf."),
         ("Info", [.version],
@@ -115,6 +115,11 @@ final class SettingsViewController: UITableViewController {
             cell.textLabel?.text = "Eigener Server (④)"
             cell.detailTextLabel?.text = Settings.serverURL ?? "–"
             cell.accessoryType = .disclosureIndicator
+        case .poCheck:
+            cell.textLabel?.text = "③: Qualitätsstufen prüfen"
+            cell.textLabel?.adjustsFontSizeToFitWidth = true
+            cell.accessoryView = makeSwitch(Settings.poCheck, tag: 4)
+            cell.selectionStyle = .none
         case .background:
             cell.textLabel?.text = "Hintergrund-Wiedergabe"
             cell.accessoryView = makeSwitch(Settings.backgroundAudio, tag: 2)
@@ -156,6 +161,7 @@ final class SettingsViewController: UITableViewController {
         switch s.tag {
         case 2: Settings.backgroundAudio = s.isOn
         case 3: Settings.saveHistory = s.isOn
+        case 4: Settings.poCheck = s.isOn
         default: break
         }
     }
