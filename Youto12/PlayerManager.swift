@@ -144,6 +144,7 @@ final class PlayerManager: NSObject {
 
     private override init() {
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(poVariantsDropped(_:)), name: .poVariantsDropped, object: nil)
         // use our DEFAULT track (preferred language), not the iPhone's system language
         player.appliesMediaSelectionCriteriaAutomatically = false
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkStuck() }
@@ -234,7 +235,13 @@ final class PlayerManager: NSObject {
         loader = hlsLoader
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             if item.status == .readyToPlay {
-                DispatchQueue.main.async { AudioTracks.applyPreference(to: item, videoId: d.video.videoId) }
+                DispatchQueue.main.async {
+                    AudioTracks.applyPreference(to: item, videoId: d.video.videoId)
+                    // sound only from a file with picture: do not decode the picture at all
+                    if option.audioOnly {
+                        for t in item.tracks where t.assetTrack?.mediaType == .video { t.isEnabled = false }
+                    }
+                }
                 return
             }
             guard item.status == .failed else { return }
@@ -258,6 +265,22 @@ final class PlayerManager: NSObject {
     func note(_ line: String) {
         errorLog.append(line)
         if errorLog.count > 30 { errorLog.removeFirst(errorLog.count - 30) }
+    }
+
+    /// ③ without the check: the background check found refused qualities. The master object is shared with
+    /// `current`, so the options are rebuilt; the video reloads (same position) when it plays "Auto" or a refused one.
+    @objc private func poVariantsDropped(_ n: Notification) {
+        guard let id = n.object as? String, let d = current, d.video.videoId == id, let o = currentOption else { return }
+        let opts = Streams.options(for: d)
+        if let same = opts.first(where: { $0.label == o.label }), case .hls(let label) = o.kind, label != nil {
+            options = opts
+            currentOption = same
+            return
+        }
+        guard case .hls = o.kind else { options = opts; return }
+        note("③: abgelehnte Stufen entfernt, neu geladen")
+        let next = opts.first(where: { $0.label == o.label }) ?? Streams.preferred(opts)
+        if let n = next { play(d, options: opts, option: n, startAt: position, isRecovery: true) }
     }
 
     func switchTo(_ option: StreamOption) {

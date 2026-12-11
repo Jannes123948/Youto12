@@ -4,6 +4,7 @@ import Network
 
 extension Notification.Name {
     static let networkChanged = Notification.Name("networkChanged")
+    static let poVariantsDropped = Notification.Name("poVariantsDropped")
 }
 
 /// Online or not (Network.framework, iOS 12): offline the start page shows the downloads.
@@ -86,6 +87,9 @@ final class Downloads {
         var hlsBitrate: Int = 0
         /// ③ with several languages: our master first (it keeps the chosen language)
         var hlsProxyFirst = false
+        /// ③ without a separate sound track: media list of one quality; its pieces are loaded and only the
+        /// sound is kept (an .m4a file, no picture)
+        var tsAudio: URL? = nil
         var isAudioOnly: Bool { return label == Downloads.audioLabel }
     }
     static let audioLabel = "Nur Ton"
@@ -366,12 +370,15 @@ final class Downloads {
                                            audio: nil, muxed: nil, hls: text, hlsDirect: direct, hlsBitrate: 0,
                                            hlsProxyFirst: several))
                     } else if let v = m.variants.filter({ $0.height >= 360 }).min(by: { $0.bandwidth < $1.bandwidth })
-                                ?? m.variants.min(by: { $0.bandwidth < $1.bandwidth }) {
-                        // YouTube's HLS without a separate sound track (picture and sound together): the smallest
-                        // quality from 360p on (good sound, 128 kbit/s), played as sound only with the cover picture
-                        list.append(Choice(label: Downloads.audioLabel, bytes: Int64(v.bandwidth) * Int64(length) / 8,
-                                           video: nil, audio: nil, muxed: nil, hls: m.playlist(label: v.label),
-                                           hlsDirect: d.hlsURL, hlsBitrate: v.bandwidth, hlsProxyFirst: several))
+                                ?? m.variants.min(by: { $0.bandwidth < $1.bandwidth }),
+                              let list2 = URL(string: v.uri, relativeTo: d.hlsURL)?.absoluteURL {
+                        // YouTube's HLS without a separate sound track (picture and sound in the same pieces): the
+                        // smallest quality from 360p on (sound 128 kbit/s); only the sound is kept (user: "Nur Ton"
+                        // was a video, bigger than 144p, with the picture moving behind the cover)
+                        var c = Choice(label: Downloads.audioLabel, bytes: Int64(128_000 / 8) * Int64(length),
+                                       video: nil, audio: nil, muxed: nil)
+                        c.tsAudio = list2
+                        list.append(c)
                     }
                 } else if let a = audio {
                     for v in byLabel.values.sorted(by: { (min($0.width, $0.height), $0.bitrate) > (min($1.width, $1.height), $1.bitrate) }) {
@@ -512,6 +519,32 @@ final class Downloads {
             return DownloadItem(video: video, label: choice.label, file: target.lastPathComponent,
                                 bytes: Downloads.size(of: target), date: Date().timeIntervalSince1970)
         }
+        // ③ sound only without a separate sound track: the pieces, the sound taken out
+        if let list = choice.tsAudio {
+            loadTSAudio(id, list: list) { r in
+                switch r {
+                case .failure(let e): done(.failure(e))
+                case .success(let adts):
+                    let target = Downloads.folder.appendingPathComponent(name + ".m4a")
+                    Downloads.mux(video: nil, audio: adts, to: target) { err in
+                        if err == nil {
+                            try? FileManager.default.removeItem(at: adts)
+                            return done(.success(made(target)))
+                        }
+                        // not convertible: keep the AAC file itself (plays as well)
+                        let raw = Downloads.folder.appendingPathComponent(name + ".aac")
+                        try? FileManager.default.removeItem(at: raw)
+                        do {
+                            try FileManager.default.moveItem(at: adts, to: raw)
+                            done(.success(made(raw)))
+                        } catch {
+                            done(.failure(err ?? error))
+                        }
+                    }
+                }
+            }
+            return
+        }
         // ③: iOS loads YouTube's HLS itself into an offline package
         if let master = choice.hls {
             let finish: (URL) -> Void = { location in
@@ -597,6 +630,66 @@ final class Downloads {
                 }
             }
         }
+    }
+
+    /// ③ sound only: all pieces of one quality's media list one after another, the sound (AAC) taken out of
+    /// each MPEG-TS piece into one ADTS file.
+    private func loadTSAudio(_ id: String, list: URL, done: @escaping (Result<URL, Error>) -> Void) {
+        let target = Downloads.temp.appendingPathComponent(id + "-ton.aac")
+        let ua = "AppleCoreMedia/1.0.0.16H71 (iPhone; U; CPU OS 12_5 like Mac OS X; de_de)"
+        session.dataTask(with: list) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let pieces = text.components(separatedBy: .newlines)
+                .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+                .compactMap { URL(string: $0, relativeTo: list)?.absoluteURL }
+            guard code == 200, !pieces.isEmpty else {
+                return done(.failure(APIError.message("Nur Ton (③): Liste HTTP \(code)")))
+            }
+            try? FileManager.default.removeItem(at: target)
+            FileManager.default.createFile(atPath: target.path, contents: nil, attributes: nil)
+            guard let handle = try? FileHandle(forWritingTo: target) else {
+                return done(.failure(APIError.message("Datei kann nicht angelegt werden.")))
+            }
+            var pid = -1
+            var written = 0
+            func piece(_ i: Int, tries: Int) {
+                if self.isCancelled(id) {
+                    handle.closeFile()
+                    return done(.failure(APIError.message("Abgebrochen")))
+                }
+                guard i < pieces.count else {
+                    handle.closeFile()
+                    guard written > 0 else {
+                        return done(.failure(APIError.message("Nur Ton (③): keine Tonspur in den Stücken")))
+                    }
+                    return done(.success(target))
+                }
+                var req = URLRequest(url: pieces[i])
+                req.setValue(ua, forHTTPHeaderField: "User-Agent")
+                self.session.dataTask(with: req) { data, response, error in
+                    let c = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    guard let data = data, c == 200 || c == 206 else {
+                        guard tries < 4 else {
+                            handle.closeFile()
+                            let why = c > 0 ? "HTTP \(c)" : (error?.localizedDescription ?? "keine Antwort")
+                            return done(.failure(APIError.message("Nur Ton (③): Stück \(i + 1) von \(pieces.count): " + why)))
+                        }
+                        return self.queue.asyncAfter(deadline: .now() + 1) { piece(i, tries: tries + 1) }
+                    }
+                    guard let sound = TSAudio.extract(data, pid: &pid) else {
+                        handle.closeFile()
+                        return done(.failure(APIError.message("Nur Ton (③): Stücke sind kein MPEG-TS")))
+                    }
+                    handle.write(sound)
+                    written += sound.count
+                    let f = Double(i + 1) / Double(pieces.count)
+                    self.progress(id, f * 0.98, "Nur Ton: Stück \(i + 1) von \(pieces.count) (③)")
+                    self.queue.async { piece(i + 1, tries: 0) }
+                }.resume()
+            }
+            self.queue.async { piece(0, tries: 0) }
+        }.resume()
     }
 
     /// Loads one file in parts of 4 MB into `to`. `key`: track key for fresh addresses after a refusal.
@@ -1084,5 +1177,43 @@ extension UIViewController {
         let b = DownloadIndicatorButton(host: self)
         objc_setAssociatedObject(self, &indicatorKey, b, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         b.update()
+    }
+}
+
+// MARK: - Sound out of MPEG-TS pieces
+
+/// YouTube's HLS of ③ sometimes has picture and sound in the same MPEG-TS pieces; for "Nur Ton" only the
+/// AAC sound (ADTS frames) is kept.
+enum TSAudio {
+    /// ADTS data of one piece; nil = not MPEG-TS. `pid` keeps the sound stream from piece to piece (-1 = not known).
+    static func extract(_ data: Data, pid: inout Int) -> Data? {
+        let b = [UInt8](data)
+        guard b.count >= 188, b[0] == 0x47 else { return nil }
+        var out = Data()
+        var i = 0
+        while i + 188 <= b.count {
+            let end = i + 188
+            defer { i = end }
+            guard b[i] == 0x47 else { continue }
+            let start = b[i + 1] & 0x40 != 0
+            let p = (Int(b[i + 1] & 0x1F) << 8) | Int(b[i + 2])
+            let afc = (b[i + 3] >> 4) & 3
+            if afc == 0 || afc == 2 { continue }                    // no payload
+            var off = i + 4
+            if afc == 3 { off += 1 + Int(b[i + 4]) }                 // adaptation field
+            guard off < end else { continue }
+            if start && off + 9 <= end && b[off] == 0 && b[off + 1] == 0 && b[off + 2] == 1 {
+                // start of a PES packet: stream ids 0xC0…0xDF are sound
+                let sid = b[off + 3]
+                if pid < 0 && sid >= 0xC0 && sid <= 0xDF { pid = p }
+                guard p == pid else { continue }
+                off += 9 + Int(b[off + 8])
+                guard off < end else { continue }
+            } else if p != pid {
+                continue
+            }
+            out.append(contentsOf: b[off..<end])
+        }
+        return out
     }
 }

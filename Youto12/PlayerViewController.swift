@@ -121,6 +121,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             audioCover.frame = overlay.bounds
             audioCover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             audioCover.contentMode = .scaleAspectFit
+            audioCover.backgroundColor = .black
             audioCover.isHidden = true
             overlay.addSubview(audioCover)
             subtitleLabel.font = UIFont.systemFont(ofSize: 16, weight: .medium)

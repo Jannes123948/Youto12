@@ -394,12 +394,59 @@ extension InnerTube {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200, let text = data.flatMap({ String(data: $0, encoding: .utf8) }),
                   let master = HLSMaster(text: text, videoId: videoId),
-                  let start = master.ordered.first else {
+                  !master.ordered.isEmpty else {
                 return next("Liste HTTP \(code)")
             }
-            // check switched off (Einstellungen): start at once, a 403 while playing reloads with tokens
-            if !Settings.poCheck { return done((url, master, name + ", ungeprüft"), tried) }
-            // every quality (YouTube sometimes refuses single ones, e.g. only 144p), and the sound
+            // check switched off (Einstellungen): start at once without the qualities refused before; the check
+            // runs in the background meanwhile and takes refused qualities out of the running video
+            if !Settings.poCheck {
+                let known = InnerTube.refusedLabels(videoId)
+                if !known.isEmpty {
+                    master.dropVariants(uris: Set(master.variants.filter { known.contains($0.label) }.map { $0.uri }))
+                }
+                done((url, master, name + ", ungeprüft"), tried)
+                self.checkVariants(master, url: url) { refused, _, _ in
+                    guard !refused.isEmpty else { return }
+                    let labels = Set(master.variants.filter { refused.contains($0.uri) }.map { $0.label })
+                    master.dropVariants(uris: refused)
+                    DispatchQueue.main.async {
+                        InnerTube.rememberRefused(videoId, labels)
+                        NotificationCenter.default.post(name: .poVariantsDropped, object: videoId)
+                    }
+                }
+                return
+            }
+            self.checkVariants(master, url: url) { refused, soundRefused, problems in
+                let videoCount = Set(master.variants.map { $0.uri }).count
+                if soundRefused || refused.count >= videoCount {
+                    return next(problems.joined(separator: ", "))
+                }
+                if refused.isEmpty { return done((url, master, name), tried) }
+                // play with the qualities that work
+                let labels = Set(master.variants.filter { refused.contains($0.uri) }.map { $0.label })
+                DispatchQueue.main.async { InnerTube.rememberRefused(videoId, labels) }
+                master.dropVariants(uris: refused)
+                done((url, master, name + " (abgelehnt: " + problems.joined(separator: ", ") + ")"), tried)
+            }
+        }.resume()
+    }
+
+    /// Qualities YouTube refused for a video (③), kept for the app's run
+    private static var refused: [String: Set<String>] = [:]
+    private static let refusedLock = NSLock()
+    static func refusedLabels(_ id: String) -> Set<String> {
+        refusedLock.lock(); defer { refusedLock.unlock() }
+        return refused[id] ?? []
+    }
+    static func rememberRefused(_ id: String, _ labels: Set<String>) {
+        refusedLock.lock(); defer { refusedLock.unlock() }
+        refused[id, default: []].formUnion(labels)
+    }
+
+    /// Checks every quality (YouTube sometimes refuses single ones, e.g. only 144p) and the sound in parallel.
+    /// `done(refused variant URIs, sound refused, problems)` on a background queue.
+    private func checkVariants(_ master: HLSMaster, url: URL, done: @escaping (Set<String>, Bool, [String]) -> Void) {
+            guard let start = master.ordered.first else { return done([], false, []) }
             var targets: [(String, String)] = []
             var seen = Set<String>()
             for v in [start] + master.variants where !seen.contains(v.uri) {
@@ -431,15 +478,8 @@ extension InnerTube {
                 }
             }
             group.notify(queue: .global()) {
-                if soundRefused || refused.count >= videoCount {
-                    return next(problems.joined(separator: ", "))
-                }
-                if refused.isEmpty { return done((url, master, name), tried) }
-                // play with the qualities that work
-                master.dropVariants(uris: refused)
-                done((url, master, name + " (abgelehnt: " + problems.joined(separator: ", ") + ")"), tried)
+                done(refused, soundRefused, problems)
             }
-        }.resume()
     }
 
     /// Media playlist + the first KB of its first segment; nil = fine, otherwise what failed ("Stück HTTP 403").
