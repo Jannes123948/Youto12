@@ -474,6 +474,63 @@ enum Icons {
         stroke(p, 1.8)
     }
 
+    static let drawHeart: () -> Void = {
+        stroke(heartPath(), 1.9)
+    }
+
+    static let drawHeartFilled: () -> Void = {
+        heartPath().fill()
+    }
+
+    private static func heartPath() -> UIBezierPath {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 12, y: 20.5))
+        p.addCurve(to: CGPoint(x: 2.8, y: 9), controlPoint1: CGPoint(x: 6, y: 16), controlPoint2: CGPoint(x: 2.8, y: 13))
+        p.addCurve(to: CGPoint(x: 7.6, y: 3.8), controlPoint1: CGPoint(x: 2.8, y: 5.8), controlPoint2: CGPoint(x: 5, y: 3.8))
+        p.addCurve(to: CGPoint(x: 12, y: 6.6), controlPoint1: CGPoint(x: 9.6, y: 3.8), controlPoint2: CGPoint(x: 11.2, y: 5))
+        p.addCurve(to: CGPoint(x: 16.4, y: 3.8), controlPoint1: CGPoint(x: 12.8, y: 5), controlPoint2: CGPoint(x: 14.4, y: 3.8))
+        p.addCurve(to: CGPoint(x: 21.2, y: 9), controlPoint1: CGPoint(x: 19, y: 3.8), controlPoint2: CGPoint(x: 21.2, y: 5.8))
+        p.addCurve(to: CGPoint(x: 12, y: 20.5), controlPoint1: CGPoint(x: 21.2, y: 13), controlPoint2: CGPoint(x: 18, y: 16))
+        p.close()
+        return p
+    }
+
+    static let drawBack: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 15, y: 4.5))
+        p.addLine(to: CGPoint(x: 7.5, y: 12))
+        p.addLine(to: CGPoint(x: 15, y: 19.5))
+        stroke(p, 2.4)
+    }
+
+    static let drawSearch: () -> Void = {
+        stroke(UIBezierPath(ovalIn: CGRect(x: 3.5, y: 3.5, width: 13, height: 13)), 2.1)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 15.2, y: 15.2))
+        p.addLine(to: CGPoint(x: 20.5, y: 20.5))
+        stroke(p, 2.1)
+    }
+
+    static let drawDownload: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 12, y: 3.5))
+        p.addLine(to: CGPoint(x: 12, y: 15))
+        p.move(to: CGPoint(x: 7, y: 10.5))
+        p.addLine(to: CGPoint(x: 12, y: 15.5))
+        p.addLine(to: CGPoint(x: 17, y: 10.5))
+        p.move(to: CGPoint(x: 4.5, y: 20))
+        p.addLine(to: CGPoint(x: 19.5, y: 20))
+        stroke(p, 1.9)
+    }
+
+    static let drawCheck: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 4.5, y: 12.5))
+        p.addLine(to: CGPoint(x: 9.5, y: 17.5))
+        p.addLine(to: CGPoint(x: 19.5, y: 6.5))
+        stroke(p, 2.2)
+    }
+
     static let thumbUp: UIImage = vec(26, drawThumbUp)
     static let thumbDown: UIImage = vec(26, drawThumbDown)
     static let comment: UIImage = vec(26, drawComment)

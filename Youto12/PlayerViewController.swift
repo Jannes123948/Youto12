@@ -29,6 +29,8 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private var commentsNext: String?
     private var liked = false { didSet { refreshPlayerInfo() } }
     private var disliked = false { didSet { refreshPlayerInfo() } }
+    /// subscribed when the video was opened (YouTube's count includes it then): the shown count moves from there
+    private var subscribedAtLoad: Bool?
     /// own player (Einstellungen → "Youto12-Player"), instead of AVPlayerViewController
     private var playerView: VideoPlayerView?
     private var fullPlayer: FullscreenPlayerController?
@@ -393,6 +395,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             if previousVideos.count > 30 { previousVideos.removeFirst() }
         }
         disliked = false
+        subscribedAtLoad = Store.shared.isSubscribed(v.authorId)
         video = v
         comments = []
         commentsNext = nil
@@ -456,6 +459,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             switch result {
             case .success(let d):
                 self.details = d
+                // signed in: YouTube tells whether this video is liked already
+                if d.likeStatus == "LIKE" { self.liked = true }
+                if d.likeStatus == "DISLIKE" { self.disliked = true }
                 adopt(d)
                 if !started {
                     started = true
@@ -1018,9 +1024,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private func showComments() {
         let vc: CommentsViewController
         if comments.isEmpty {
-            vc = CommentsViewController(initial: [], token: details?.commentsToken)
+            vc = CommentsViewController(initial: [], token: details?.commentsToken, videoId: video.videoId)
         } else {
-            vc = CommentsViewController(initial: comments, token: commentsNext)
+            vc = CommentsViewController(initial: comments, token: commentsNext, videoId: video.videoId)
         }
         presentSheet(title: "Kommentare", content: vc)
     }
@@ -1312,8 +1318,17 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             return cell
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: VideoInfoCell.reuse, for: indexPath) as! VideoInfoCell
-        cell.configure(video: video, details: details,
-                       subscribed: Store.shared.isSubscribed(video.authorId),
+        // counts follow likes and subscriptions (YouTube gives the count for "liked"; subscribers ±1)
+        var shown = details
+        let subscribed = Store.shared.isSubscribed(video.authorId)
+        if var s = shown {
+            if liked, let l = s.likeTextLiked { s.likeText = l }
+            let before = subscribedAtLoad ?? subscribed
+            s.subText = Fmt.bump(s.subText, by: (subscribed ? 1 : 0) - (before ? 1 : 0))
+            shown = s
+        }
+        cell.configure(video: video, details: shown,
+                       subscribed: subscribed,
                        favorite: Store.shared.isFavorite(video.videoId),
                        liked: liked,
                        quality: webPlayer != nil ? "Web" : pm.currentOption?.label,

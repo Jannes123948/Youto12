@@ -401,11 +401,62 @@ final class CommentsViewController: UITableViewController {
     private var comments: [Comment]
     private var token: String?
     private var loading = false
+    private let videoId: String?
 
-    init(initial: [Comment], token: String?) {
+    init(initial: [Comment], token: String?, videoId: String? = nil) {
         comments = initial
         self.token = token
+        self.videoId = videoId
         super.init(style: .plain)
+    }
+
+    /// "Kommentar hinzufügen …" above the list
+    private func makeWriteHeader() -> UIView {
+        let box = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 56))
+        let b = UIButton(type: .system)
+        b.setTitle("Kommentar hinzufügen …", for: .normal)
+        b.setTitleColor(Theme.secondary, for: .normal)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 15)
+        b.contentHorizontalAlignment = .left
+        b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        b.backgroundColor = Theme.card
+        b.layer.cornerRadius = 18
+        b.frame = CGRect(x: 12, y: 10, width: 296, height: 36)
+        b.autoresizingMask = [.flexibleWidth]
+        b.addTarget(self, action: #selector(writeTapped), for: .touchUpInside)
+        box.addSubview(b)
+        return box
+    }
+
+    @objc private func writeTapped() {
+        guard let id = videoId else { return }
+        guard Account.isLoggedIn else {
+            return showAlert("Anmelden", "Zum Kommentieren melde dich mit Google an: Mediathek → ⚙ → „Mit Google anmelden“.")
+        }
+        let a = UIAlertController(title: "Kommentar", message: "Öffentlich als \(Account.name ?? "dein Konto")", preferredStyle: .alert)
+        a.addTextField { tf in
+            tf.placeholder = "Kommentar schreiben …"
+            tf.autocapitalizationType = .sentences
+            tf.keyboardAppearance = Theme.keyboard
+        }
+        a.addAction(UIAlertAction(title: "Abbrechen", style: .cancel, handler: nil))
+        a.addAction(UIAlertAction(title: "Senden", style: .default) { [weak self, weak a] _ in
+            let text = (a?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            InnerTube.shared.createComment(id, text: text) { r in
+                guard let self = self else { return }
+                switch r {
+                case .success:
+                    self.comments.insert(Comment(author: Account.name ?? "Du", avatar: nil, text: text,
+                                                 published: "gerade eben", likes: nil, replies: nil), at: 0)
+                    self.tableView.backgroundView = nil
+                    self.tableView.reloadData()
+                case .failure(let e):
+                    self.showAlert("Kommentar nicht gesendet", e.localizedDescription)
+                }
+            }
+        })
+        present(a, animated: true, completion: nil)
     }
 
     required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -419,6 +470,7 @@ final class CommentsViewController: UITableViewController {
         tableView.rowHeight = UITableView.automaticDimension
         tableView.register(CommentCell.self, forCellReuseIdentifier: CommentCell.reuse)
         tableView.tableFooterView = UIView()
+        if videoId != nil { tableView.tableHeaderView = makeWriteHeader() }
         if comments.isEmpty { loadMore() }
     }
 

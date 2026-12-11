@@ -75,6 +75,14 @@ struct VideoDetails {
     var dash: [DashFormat] = []
     var recommended: [Video] = []
     var likeText: String?
+    /// YouTube's count when the user has liked it (toggled button), e.g. "72" for "71"
+    var likeTextLiked: String?
+    /// "LIKE", "DISLIKE", "INDIFFERENT" (signed in)
+    var likeStatus: String?
+    /// e.g. "2,4 Mio." from the comments panel
+    var commentCount: String?
+    /// e.g. "@iClassic"
+    var channelHandle: String?
     var commentsToken: String?
     var captions: [CaptionTrack] = []
     /// Which stream path is used (for the stream info)

@@ -627,6 +627,14 @@ final class InnerTube {
                                    likes: J.path(p, "toolbar", "likeCountNotliked") as? String,
                                    replies: J.path(p, "toolbar", "replyCount") as? String)
                 }
+                var params: [Any] = []
+                J.all(j, "createCommentParams", &params)
+                let found = params.compactMap { $0 as? String }
+                if !found.isEmpty {
+                    DispatchQueue.main.async {
+                        for p in found where !InnerTube.commentParamsSeen.contains(p) { InnerTube.commentParamsSeen.append(p) }
+                    }
+                }
                 var conts: [Any] = []
                 J.all(j["onResponseReceivedEndpoints"], "continuationItemRenderer", &conts)
                 let next = conts.last.flatMap { J.first($0, "token") as? String }
@@ -663,6 +671,41 @@ final class InnerTube {
     /// Like or remove a like (logged in only).
     func like(_ videoId: String, remove: Bool, done: @escaping (Bool) -> Void) {
         post(remove ? "like/removelike" : "like/like", web, ["target": ["videoId": videoId]]) { r in
+            var ok = false
+            if case .success = r { ok = true }
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    /// Writes a comment (signed in). Parameters from YouTube's comment answer if there are some for this video,
+    /// otherwise built like YouTube.js does (protobuf: 2 = video ID, 5 = {1: 0}, 10 = 7).
+    func createComment(_ videoId: String, text: String, done: @escaping (Result<Void, Error>) -> Void) {
+        let seen = InnerTube.commentParamsSeen.first { p in
+            var s = (p.removingPercentEncoding ?? p).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            while s.count % 4 != 0 { s += "=" }
+            guard let d = Data(base64Encoded: s) else { return false }
+            return String(decoding: d, as: UTF8.self).contains(videoId)
+        }
+        var bytes: [UInt8] = [0x12, UInt8(videoId.utf8.count)] + Array(videoId.utf8)
+        bytes += [0x2A, 0x02, 0x08, 0x00, 0x50, 0x07]
+        let built = Data(bytes).base64EncodedString()
+            .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        post("comment/create_comment", web, ["commentText": text, "createCommentParams": seen ?? built]) { r in
+            var out: Result<Void, Error> = .success(())
+            switch r {
+            case .failure(let e): out = .failure(e)
+            case .success(let j):
+                if (J.first(j, "status") as? String) == "STATUS_FAILED" {
+                    out = .failure(APIError.message(J.text(J.first(j, "feedbackText")) ?? "YouTube hat den Kommentar abgelehnt."))
+                }
+            }
+            DispatchQueue.main.async { done(out) }
+        }
+    }
+
+    /// Subscribe to / unsubscribe from a channel on YouTube (signed in), so the YouTube account stays in step
+    func subscribe(_ channelId: String, remove: Bool, done: @escaping (Bool) -> Void) {
+        post(remove ? "subscription/unsubscribe" : "subscription/subscribe", web, ["channelIds": [channelId]]) { r in
             var ok = false
             if case .success = r { ok = true }
             DispatchQueue.main.async { done(ok) }
@@ -760,8 +803,15 @@ final class InnerTube {
         var subText: String?
         var dateText: String?
         var likeText: String?
+        var likeTextLiked: String?
+        var likeStatus: String?
+        var commentCount: String?
+        var handle: String?
         var commentsToken: String?
     }
+
+    /// createCommentParams seen in comment answers (signed in); contain the video ID
+    static var commentParamsSeen: [String] = []
 
     func next(_ id: String, done: @escaping (Result<NextInfo, Error>) -> Void) {
         post("next", web, ["videoId": id]) { r in
@@ -776,7 +826,21 @@ final class InnerTube {
                 n.related = Parser.items(secondary).videos.filter { $0.videoId != id }
                 var likes: [Any] = []
                 J.all(j, "likeButtonViewModel", &likes)
-                n.likeText = J.first(likes.first, "title") as? String
+                n.likeText = (J.first(J.first(likes.first, "defaultButtonViewModel"), "title") as? String)
+                    ?? (J.first(likes.first, "title") as? String)
+                n.likeTextLiked = J.first(J.first(likes.first, "toggledButtonViewModel"), "title") as? String
+                n.likeStatus = J.first(likes.first, "likeStatus") as? String
+                if let base = J.first(owner, "canonicalBaseUrl") as? String, base.hasPrefix("/@") {
+                    n.handle = String(base.dropFirst())
+                }
+                var headers: [Any] = []
+                J.all(j, "engagementPanelTitleHeaderRenderer", &headers)
+                for h in headers {
+                    let title = J.text(J.path(h, "title")) ?? ""
+                    if title == "Kommentare" || title == "Comments", let c = J.text(J.path(h, "contextualInfo")) {
+                        n.commentCount = c
+                    }
+                }
                 var sections: [Any] = []
                 J.all(j, "itemSectionRenderer", &sections)
                 for sec in sections {
@@ -1210,6 +1274,10 @@ final class InnerTube {
                     d.subText = n.subText
                     d.dateText = n.dateText
                     d.likeText = n.likeText
+                    d.likeTextLiked = n.likeTextLiked
+                    d.likeStatus = n.likeStatus
+                    d.commentCount = n.commentCount
+                    d.channelHandle = n.handle
                     d.commentsToken = n.commentsToken
                 }
                 done(.success(d))

@@ -39,6 +39,10 @@ final class Store {
 
     @discardableResult
     func toggleSubscription(_ c: ChannelRef) -> Bool {
+        // signed in: also on YouTube (otherwise the YouTube import would bring a removed channel back)
+        if Account.isLoggedIn {
+            InnerTube.shared.subscribe(c.authorId, remove: isSubscribed(c.authorId)) { _ in }
+        }
         if isSubscribed(c.authorId) {
             removeSubscription(c.authorId)
             return false

@@ -2,6 +2,24 @@ import Foundation
 
 /// Formatierung auf Deutsch.
 enum Fmt {
+    /// "20.700 Abonnenten" by +1 → "20.701 Abonnenten". Rounded numbers ("4,56 Mio.") stay as they are,
+    /// as on YouTube.
+    static func bump(_ text: String?, by delta: Int) -> String? {
+        guard let t = text, delta != 0 else { return text }
+        let chars = Array(t)
+        var end = 0
+        while end < chars.count, chars[end].isNumber || chars[end] == "." { end += 1 }
+        guard end > 0 else { return text }
+        let rest = String(chars[end...])
+        let word = rest.trimmingCharacters(in: .whitespaces).components(separatedBy: CharacterSet.whitespaces).first ?? ""
+        if rest.hasPrefix(",") || ["Mio.", "Mio", "Mrd.", "Mrd", "Tsd.", "K", "M", "B"].contains(word) { return text }
+        guard let n = Int(String(chars[..<end]).replacingOccurrences(of: ".", with: "")) else { return text }
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.numberStyle = .decimal
+        return (f.string(from: NSNumber(value: max(0, n + delta))) ?? "\(n + delta)") + rest
+    }
+
     /// "vor 3 Tagen" / "3 days ago" → seconds (approximate), nil if unknown
     static func secondsAgo(_ text: String?) -> Int? {
         guard let t = text?.lowercased(),

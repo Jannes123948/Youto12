@@ -172,7 +172,14 @@ final class MainTabBarController: UITabBarController {
     }
 
     /// over the video page (black at the top) always light
-    override var preferredStatusBarStyle: UIStatusBarStyle { return playerCoversLists ? .lightContent : Theme.statusBar }
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        if playerCoversLists { return .lightContent }
+        // Shorts: always over the (dark) video
+        if let n = selectedViewController as? UINavigationController, n.topViewController is ShortsViewController {
+            return .lightContent
+        }
+        return Theme.statusBar
+    }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)

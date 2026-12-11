@@ -230,7 +230,7 @@ final class VideoInfoCell: UITableViewCell {
         if downloadButton.title(for: .normal) == text.replacingOccurrences(of: "⬇ ", with: "") { return }
         let plain = text.replacingOccurrences(of: "⬇ ", with: "")
         Theme.chip(downloadButton, plain, light: Downloads.shared.item(id) != nil,
-                   icon: plain.hasPrefix("✓") ? nil : Icons.vec(18, { Icons.download.draw(in: CGRect(x: 0, y: 0, width: 24, height: 24)) }))
+                   icon: plain.hasPrefix("✓") ? nil : Icons.vec(18, Icons.drawDownload))
     }
     @objc private func descTapped() { onDescription?() }
     @objc private func commentsTapped() { onComments?() }
