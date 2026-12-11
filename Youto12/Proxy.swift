@@ -118,6 +118,40 @@ final class LocalProxy {
         }.resume()
     }
 
+    /// The server's address once it answers (main thread): asks itself, starts it again if needed and waits
+    /// up to `timeout` seconds (user: download "lokaler Server nicht bereit" right after the app came back).
+    func whenReady(timeout: Double = 4, done: @escaping (String?) -> Void) {
+        let deadline = Date().addingTimeInterval(timeout)
+        func poll() {
+            if let base = baseURL, let url = URL(string: base + "/ping") {
+                var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+                req.httpMethod = "GET"
+                URLSession.shared.dataTask(with: req) { _, response, _ in
+                    DispatchQueue.main.async {
+                        if response is HTTPURLResponse { return done(base) }
+                        self.queue.async {
+                            self.listener?.cancel()
+                            self.listener = nil
+                            self.lock.lock()
+                            self.port = 0
+                            self.lock.unlock()
+                            self.startListener()
+                        }
+                        retry()
+                    }
+                }.resume()
+            } else {
+                start()
+                retry()
+            }
+        }
+        func retry() {
+            guard Date() < deadline else { return done(nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { poll() }
+        }
+        poll()
+    }
+
     /// e.g. "http://127.0.0.1:52345", nil while the server is not ready (then AVPlayer loads directly).
     var baseURL: String? {
         lock.lock()

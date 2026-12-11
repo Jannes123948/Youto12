@@ -331,9 +331,10 @@ final class Downloads {
     // MARK: Start
 
     /// The qualities this video can be downloaded in, with sizes (main thread).
-    func choices(for video: Video, done: @escaping (Result<(VideoDetails, String, [Choice]), Error>) -> Void) {
+    func choices(for video: Video, skipPo: Bool = false,
+                 done: @escaping (Result<(VideoDetails, String, [Choice]), Error>) -> Void) {
         InnerTube.shared.downloadSource(video.videoId, short: video.isShort == true,
-                                        length: video.lengthSeconds) { r in
+                                        length: video.lengthSeconds, skipPo: skipPo) { r in
             switch r {
             case .failure(let e):
                 done(.failure(e))
@@ -393,6 +394,15 @@ final class Downloads {
                 done(.success((d, client, list)))
             }
         }
+    }
+
+    /// The same quality from another source, otherwise the next lower one ("720p60" → "720p" …)
+    static func closest(_ label: String, _ list: [Choice]) -> Choice? {
+        if let c = list.first(where: { $0.label == label }) { return c }
+        if label == audioLabel { return list.first { $0.label == audioLabel } }
+        let height: (String) -> Int = { Int($0.prefix { $0.isNumber }) ?? 0 }
+        let videos = list.filter { $0.label != audioLabel }.sorted { height($0.label) > height($1.label) }
+        return videos.first { height($0.label) <= height(label) } ?? videos.last ?? list.first
     }
 
     /// File size from the `clen` parameter of a stream address
@@ -475,7 +485,24 @@ final class Downloads {
                         self.save()
                         self.changed()
                     case .failure(let e):
-                        self.fail(id, e.localizedDescription)
+                        if client == Downloads.hlsClient {
+                            // ③ refused while loading (YouTube: "no permission"): the other sources, same quality
+                            self.progress(id, 0, "③ abgelehnt – andere Quelle …")
+                            self.choices(for: video, skipPo: true) { r in
+                                guard self.active[id] != nil, !self.isCancelled(id) else { return }
+                                switch r {
+                                case .success(let (d2, c2, list)):
+                                    guard let pick = Downloads.closest(choice.label, list) else {
+                                        return self.fail(id, e.localizedDescription)
+                                    }
+                                    self.work(video, d2, client: c2, choice: pick)
+                                case .failure(let e2):
+                                    self.fail(id, e.localizedDescription + "\n\nAndere Quellen: " + e2.localizedDescription)
+                                }
+                            }
+                        } else {
+                            self.fail(id, e.localizedDescription)
+                        }
                     }
                 }
                 if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
@@ -929,16 +956,18 @@ final class HLSDownloads: NSObject, AVAssetDownloadDelegate {
                 }
             }
         }
-        let url: URL
-        if let d = direct {
-            url = d
-        } else {
-            LocalProxy.shared.checkAlive()
-            guard let m = master, let u = LocalProxy.shared.registerText(m, name: id + "-download.m3u8") else {
+        if let d = direct { return begin(id: id, title: title, url: d, options: options, progress: progress, done: done) }
+        guard let m = master else { return done(.failure(APIError.message("keine Liste"))) }
+        LocalProxy.shared.whenReady { base in
+            guard base != nil, let u = LocalProxy.shared.registerText(m, name: id + "-download.m3u8") else {
                 return done(.failure(APIError.message("lokaler Server nicht bereit")))
             }
-            url = u
+            self.begin(id: id, title: title, url: u, options: options, progress: progress, done: done)
         }
+    }
+
+    private func begin(id: String, title: String, url: URL, options: [String: Any]?,
+                       progress: @escaping (Double) -> Void, done: @escaping (Result<URL, Error>) -> Void) {
         guard let task = session.makeAssetDownloadTask(asset: AVURLAsset(url: url), assetTitle: title,
                                                        assetArtworkData: nil, options: options) else {
             return done(.failure(APIError.message("iOS kann diesen Download nicht anlegen.")))

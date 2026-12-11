@@ -987,7 +987,7 @@ final class InnerTube {
     /// Result: details + client name (for fresh URLs when YouTube refuses a part).
     /// `short`: Shorts also try the Android client's tracks (Android-VR refuses Shorts; Android's streams stop
     /// after about a minute, so only for short ones).
-    func downloadSource(_ id: String, short: Bool = false, length: Int? = nil,
+    func downloadSource(_ id: String, short: Bool = false, length: Int? = nil, skipPo: Bool = false,
                         done: @escaping (Result<(VideoDetails, String), Error>) -> Void) {
         let main: (Result<(VideoDetails, String), Error>) -> Void = { r in DispatchQueue.main.async { done(r) } }
         let body: JSONDict = ["videoId": id, "contentCheckOk": true, "racyCheckOk": true]
@@ -1017,6 +1017,7 @@ final class InnerTube {
         }
         // ③: YouTube's HLS (signed in) → AVAssetDownloadTask; Android-VR refuses many music videos
         let po: Step = { next in
+            if skipPo { return next("③: beim Laden abgelehnt") }
             guard Account.isLoggedIn else { return next("③: nicht angemeldet") }
             self.poTokenPlayer(id) { r in
                 switch r {
