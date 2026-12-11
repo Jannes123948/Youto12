@@ -226,7 +226,11 @@ final class PlayerManager: NSObject {
         recoveryWork?.cancel()
         startStuckSince = nil
         startNudged = false
-        if !isRecovery { startRebuilt = false }
+        if !isRecovery {
+            startRebuilt = false
+            startSwitched = false
+            startReported = false
+        }
         saveProgress()
         if current?.video.videoId != d.video.videoId {
             watchedSeconds = 0
@@ -350,6 +354,8 @@ final class PlayerManager: NSObject {
     private var startStuckSince: Date?
     private var startNudged = false
     private var startRebuilt = false
+    private var startSwitched = false
+    private var startReported = false
 
     private func checkStart() {
         guard let d = current, let o = currentOption, !recovering, let item = player.currentItem,
@@ -379,7 +385,39 @@ final class PlayerManager: NSObject {
             errorLog.append("Start hängt weiter → Player neu aufgebaut")
             play(d, options: options, option: o, startAt: 0, isRecovery: true)
             onReloaded?()
+        } else if waited >= 10 && !startSwitched {
+            // still nothing: next way (Automatisch: Pi → Android-VR → ③ → web player)
+            startSwitched = true
+            startStuckSince = nil
+            let id = d.video.videoId
+            let way = Settings.effectiveSource(for: id)
+            if Settings.streamSource == .auto {
+                if way == .server { ServerCheck.markUnreachable() } else { Settings.autoFallBack(id, reason: way.title + ": startet nicht") }
+            }
+            errorLog.append(way.title + " startet nicht → " + Settings.effectiveSource(for: id).title)
+            forceRecovery = true
+            scheduleRecovery(after: 0)
+        } else if waited >= 10 && !startReported {
+            // say why, right in the player (user: black without sound, no idea why)
+            startReported = true
+            onFailure?("Das Video startet nicht.\n\n" + startDiagnosis(item))
         }
+    }
+
+    /// What the player knows about a start that does not happen (shown to the user)
+    func startDiagnosis(_ item: AVPlayerItem) -> String {
+        var lines: [String] = []
+        if let d = current { lines.append("Weg: " + d.sourceName) }
+        lines.append("Qualität: " + (currentOption?.label ?? "–"))
+        let status = ["unbekannt", "bereit", "Fehler"][min(2, max(0, item.status.rawValue))]
+        lines.append("Status: \(status), Puffer bereit: \(item.isPlaybackLikelyToKeepUp ? "ja" : "nein")")
+        if let w = player.reasonForWaitingToPlay { lines.append("Wartet: " + w.rawValue) }
+        if let ev = item.errorLog()?.events.last {
+            lines.append("Letzter Fehler: HTTP \(ev.errorStatusCode) \(ev.errorComment ?? "") \(URL(string: ev.uri ?? "")?.host ?? "")")
+        }
+        if let e = item.error { lines.append("Fehler: " + e.localizedDescription) }
+        lines += errorLog.suffix(4)
+        return lines.joined(separator: "\n")
     }
 
     private func checkStuck() {
