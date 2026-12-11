@@ -80,7 +80,10 @@ final class VideoPlayerView: UIView {
     private let moreVideos = UIButton(type: .system)
     private let moreVideosThumb = RemoteImageView()
 
-    private var showsPause = false
+    /// 0 = play symbol, 1 = pause, 2 = from the start (video ended)
+    private var playIcon = 0
+    /// time shown as the remaining time ("-x:xx"), tap on the time switches
+    private var showRemaining = false
 
     init(mode: Mode) {
         self.mode = mode
@@ -198,6 +201,8 @@ final class VideoPlayerView: UIView {
         timeLabel.clipsToBounds = true
         timeLabel.textAlignment = .center
         controls.addSubview(timeLabel)
+        timeLabel.isUserInteractionEnabled = true
+        timeLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(timeTapped)))
 
         slider.minimumTrackTintColor = Theme.accent
         slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.35)
@@ -316,12 +321,11 @@ final class VideoPlayerView: UIView {
             collapseButton.frame = CGRect(x: 4, y: 4, width: 44, height: 44)
             gearButton.frame = CGRect(x: w - 48, y: 4, width: 44, height: 44)
             captionsButton.frame = CGRect(x: w - 100, y: 4, width: 44, height: 44)
-            fullButton.frame = CGRect(x: w - 52, y: h - 58, width: 44, height: 44)
-            timeLabel.sizeToFit()
-            let tw = timeLabel.bounds.width
-            timeLabel.frame = CGRect(x: 10, y: h - 48, width: tw, height: 28)
-            // the bar on the lower edge (the thumb half outside, like the original)
-            slider.frame = CGRect(x: -2, y: h - 16, width: w + 4, height: 28)
+            fullButton.frame = CGRect(x: w - 52, y: h - 64, width: 44, height: 44)
+            timeLabel.frame = CGRect(x: 10, y: h - 54, width: timeLabel.intrinsicContentSize.width, height: 28)
+            // the bar just above the lower edge: the red dot sits on the line and is not cut off by the edge
+            // (user: in portrait the dot was below the bar)
+            slider.frame = CGRect(x: -2, y: h - 22, width: w + 4, height: 28)
             progressLine.frame = CGRect(x: 0, y: h - 3, width: w, height: 3)
         } else {
             let top = max(12, safe.top + 6)
@@ -338,8 +342,7 @@ final class VideoPlayerView: UIView {
             moreVideos.frame = CGRect(x: w - right - mvw, y: bottom - 56, width: mvw, height: 52)
             moreVideosThumb.frame = CGRect(x: mvw - 78, y: 5, width: 72, height: 42)
             slider.frame = CGRect(x: left, y: actions.frame.minY - 40, width: w - left - right, height: 30)
-            timeLabel.sizeToFit()
-            timeLabel.frame = CGRect(x: left, y: slider.frame.minY - 40, width: timeLabel.bounds.width, height: 30)
+            timeLabel.frame = CGRect(x: left, y: slider.frame.minY - 40, width: timeLabel.intrinsicContentSize.width, height: 30)
             fullButton.frame = CGRect(x: w - right - 48, y: slider.frame.minY - 50, width: 44, height: 44)
             progressLine.frame = .zero
         }
@@ -401,10 +404,17 @@ final class VideoPlayerView: UIView {
         if waiting { spinner.startAnimating() } else { spinner.stopAnimating() }
         playButton.alpha = waiting ? 0 : 1
         let playing = p.rate > 0
-        if playing != showsPause {
-            showsPause = playing
+        // at the end: "from the start" instead of play
+        var ended = false
+        if !playing, let item = p.currentItem, item.duration.isNumeric, item.duration.seconds > 1 {
+            ended = p.currentTime().seconds >= item.duration.seconds - 0.5
+        }
+        let icon = playing ? 1 : (ended ? 2 : 0)
+        if icon != playIcon {
+            playIcon = icon
             let big = playButton.layer.cornerRadius * 2
-            playButton.setImage(Icons.vec(big * 0.5, playing ? Icons.drawPause : Icons.drawPlay), for: .normal)
+            playButton.setImage(Icons.vec(big * 0.5, icon == 1 ? Icons.drawPause : (icon == 2 ? Icons.drawReplay : Icons.drawPlay)),
+                                for: .normal)
         }
         if playing && controlsVisible { scheduleHide() }
         if !playing && !controlsVisible && controlsEnabled && p.currentItem != nil && !waiting {
@@ -418,15 +428,18 @@ final class VideoPlayerView: UIView {
         let total = player?.currentItem?.duration.seconds ?? 0
         let t = now.isFinite ? max(0, now) : 0
         let d = total.isFinite && total > 0 ? total : 0
-        timeLabel.text = d > 0 ? VideoPlayerView.clock(t) + " / " + VideoPlayerView.clock(d) : VideoPlayerView.clock(t)
+        if showRemaining && d > 0 {
+            timeLabel.text = "-" + VideoPlayerView.clock(max(0, d - t))
+        } else {
+            timeLabel.text = d > 0 ? VideoPlayerView.clock(t) + " / " + VideoPlayerView.clock(d) : VideoPlayerView.clock(t)
+        }
         slider.maximumValue = Float(max(d, 1))
         slider.value = Float(min(t, max(d, 1)))
         let f = d > 0 ? CGFloat(t / d) : 0
         progressFill.frame = CGRect(x: 0, y: 0, width: progressLine.bounds.width * f, height: progressLine.bounds.height)
-        if mode == .inline {
-            timeLabel.sizeToFit()
-            timeLabel.frame.size = CGSize(width: timeLabel.bounds.width, height: 28)
-        }
+        // always the whole text (sizeToFit left out the label's padding → "0:12 / 2…")
+        timeLabel.frame.size = CGSize(width: timeLabel.intrinsicContentSize.width, height: mode == .inline ? 28 : 30)
+        if playIcon == 2 && t < d - 1 { updatePlayState() }
     }
 
     static func clock(_ s: Double) -> String {
@@ -459,6 +472,12 @@ final class VideoPlayerView: UIView {
     }
 
     // MARK: Buttons
+
+    @objc private func timeTapped() {
+        showRemaining.toggle()
+        updateTime()
+        scheduleHide()
+    }
 
     @objc private func collapseTapped() { onCollapse?() }
     @objc private func captionsTapped() { onCaptions?(); scheduleHide() }
@@ -495,7 +514,14 @@ final class VideoPlayerView: UIView {
 extension VideoPlayerView: UIGestureRecognizerDelegate {
     /// taps on buttons and the bar belong to them
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        return !(touch.view is UIControl)
+        if touch.view is UIControl || touch.view === timeLabel { return false }
+        // "Weitere Videos" on top: its own taps (cards, chips)
+        var v = touch.view
+        while let x = v, x !== self {
+            if x is MoreVideosView { return false }
+            v = x.superview
+        }
+        return true
     }
 }
 

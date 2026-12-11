@@ -1119,13 +1119,33 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
                 self.showVideoMenu(self.video)
             }
         }
-        pv.onMoreVideos = { [weak self] in
-            self?.leaveFullscreen {
-                guard let self = self, (self.details?.recommended.count ?? 0) > 0 else { return }
-                self.table.scrollToRow(at: IndexPath(row: 0, section: 1), at: .top, animated: true)
-            }
-        }
+        pv.onMoreVideos = { [weak self] in self?.showMoreVideos() }
         pv.setTitle(video.title, channel: video.author)
+    }
+
+    /// "Weitere Videos" over the full-screen player (chips + cards); inline: the list below the video
+    private func showMoreVideos() {
+        guard let host = fullPlayer?.view else {
+            if (details?.recommended.count ?? 0) > 0 {
+                table.scrollToRow(at: IndexPath(row: 0, section: 1), at: .top, animated: true)
+            }
+            return
+        }
+        let panel = MoreVideosView(current: video, related: details?.recommended ?? [])
+        panel.frame = host.bounds
+        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        panel.alpha = 0
+        host.addSubview(panel)
+        UIView.animate(withDuration: 0.2) { panel.alpha = 1 }
+        let close: () -> Void = { [weak panel] in
+            UIView.animate(withDuration: 0.2, animations: { panel?.alpha = 0 }, completion: { _ in panel?.removeFromSuperview() })
+        }
+        panel.onClose = close
+        panel.onPlay = { [weak self] v in
+            close()
+            self?.load(v)
+        }
+        panel.onMenu = { [weak self] v in self?.presenter.showVideoMenu(v) }
     }
 
     private var nextVideo: Video? {
@@ -1235,7 +1255,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     /// turning the phone: landscape → full screen, upright → back (only for landscape videos)
     @objc private func deviceRotated() {
-        guard playerView != nil, !isMini, view.window != nil, !videoIsPortrait, pm.current != nil else { return }
+        guard Settings.autoRotate, playerView != nil, !isMini, view.window != nil, !videoIsPortrait, pm.current != nil else { return }
         switch UIDevice.current.orientation {
         case .landscapeLeft, .landscapeRight:
             if fullPlayer == nil && host?.presentedViewController == nil { enterFullscreen() }

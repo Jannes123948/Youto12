@@ -187,6 +187,12 @@ enum Settings {
 
     /// own player (like the usual video apps) instead of Apple's AVPlayerViewController, which does not show on
     /// iOS 26/27 in our page; works from iOS 12 on
+    /// turning the phone opens / leaves full screen (Youto12 player)
+    static var autoRotate: Bool {
+        get { return d.object(forKey: "autoRotate") as? Bool ?? true }
+        set { d.set(newValue, forKey: "autoRotate") }
+    }
+
     static var ownPlayer: Bool {
         get { return d.object(forKey: "ownPlayer") as? Bool ?? true }
         set { d.set(newValue, forKey: "ownPlayer") }

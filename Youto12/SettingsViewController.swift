@@ -3,7 +3,7 @@ import UIKit
 final class SettingsViewController: UITableViewController {
     private enum Row {
         case login, pasteCookies, account, importSubs, logout
-        case quality, background, streamSource, server, audioLanguage, downloadSource, poCheck, ownPlayer, appearance
+        case quality, background, streamSource, server, audioLanguage, downloadSource, poCheck, ownPlayer, autoRotate, appearance
         case region, saveHistory, clearSearches, clearHistory
         case version
     }
@@ -20,8 +20,8 @@ final class SettingsViewController: UITableViewController {
     private let baseSections: [(title: String, rows: [Row], footer: String?)] = [
         ("Downloads", [.downloadSource],
          "Automatisch: zuerst ③ (angemeldet), sonst Android-VR, dein Server (④), Android (nur bei kurzen Videos vollständig). Android-VR und ④ ergeben eine MP4-Datei (auch in der Dateien-App), ③ ein Offline-Paket, das nur in Youto12 abspielt. Musikvideos lehnt Android-VR oft ab – dann hilft ③."),
-        ("Wiedergabe", [.ownPlayer, .quality, .audioLanguage, .background, .streamSource, .poCheck, .server],
-         "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst.\n\nWiedergabe-Weg (auch im Video unter ⚙ umschaltbar):\n① Web-Player: YouTubes eigener Player, kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe und Qualitätswahl.\n② TV-Client: entschlüsselt die Signaturen selbst, kein PO-Token nötig (Test).\n③ PO-Token: lässt YouTubes Bot-Prüfung laufen und hängt das Token an die Streams (Test).\n④ Eigener Server: Invidious auf deinem PC/Raspberry Pi, z. B. http://192.168.1.20:3000.\n\nYouto12-Player: eigene Steuerung (⌄, CC, ⚙, ⏮ ▶︎ ⏭, Vollbild mit Aktionen). Aus = Apples iOS-Player (erscheint unter iOS 27 nicht). Gilt ab dem nächsten Video.\n\n③: Qualitätsstufen prüfen – an: vor dem Start wird jede Stufe bei YouTube geprüft, abgelehnte fallen weg (sicherer, aber ein paar Sekunden langsamer). Aus: startet sofort; lehnt YouTube beim Abspielen ab, lädt die App mit Token neu."),
+        ("Wiedergabe", [.ownPlayer, .autoRotate, .quality, .audioLanguage, .background, .streamSource, .poCheck, .server],
+         "Die im Video unter ⚙ gewählte Qualität wird für die nächsten Videos gemerkt. Hintergrund-Wiedergabe: Der Ton läuft weiter, wenn du die App verlässt oder das Gerät sperrst.\n\nWiedergabe-Weg (auch im Video unter ⚙ umschaltbar):\n① Web-Player: YouTubes eigener Player, kein Abbruch bei 1:02, aber ohne Hintergrund-Wiedergabe und Qualitätswahl.\n② TV-Client: entschlüsselt die Signaturen selbst, kein PO-Token nötig (Test).\n③ PO-Token: lässt YouTubes Bot-Prüfung laufen und hängt das Token an die Streams (Test).\n④ Eigener Server: Invidious auf deinem PC/Raspberry Pi, z. B. http://192.168.1.20:3000.\n\nYouto12-Player: eigene Steuerung (⌄, CC, ⚙, ⏮ ▶︎ ⏭, Vollbild mit Aktionen). Aus = Apples iOS-Player (erscheint unter iOS 27 nicht). Gilt ab dem nächsten Video. Vollbild beim Drehen: quer drehen öffnet das Vollbild, hochkant drehen verlässt es (aus = nur über den Knopf).\n\n③: Qualitätsstufen prüfen – an: vor dem Start wird jede Stufe bei YouTube geprüft, abgelehnte fallen weg (sicherer, aber ein paar Sekunden langsamer). Aus: startet sofort; lehnt YouTube beim Abspielen ab, lädt die App mit Token neu."),
         ("Darstellung", [.appearance],
          "Automatisch folgt dem Hell/Dunkel-Modus von iOS (ab iOS 13; unter iOS 12 dunkel). Beim Umschalten wird ein offenes Video geschlossen."),
         ("Inhalte", [.region, .saveHistory, .clearSearches, .clearHistory],
@@ -122,6 +122,11 @@ final class SettingsViewController: UITableViewController {
             cell.textLabel?.adjustsFontSizeToFitWidth = true
             cell.accessoryView = makeSwitch(Settings.ownPlayer, tag: 5)
             cell.selectionStyle = .none
+        case .autoRotate:
+            cell.textLabel?.text = "Vollbild beim Drehen"
+            cell.textLabel?.adjustsFontSizeToFitWidth = true
+            cell.accessoryView = makeSwitch(Settings.autoRotate, tag: 6)
+            cell.selectionStyle = .none
         case .poCheck:
             cell.textLabel?.text = "③: Qualitätsstufen prüfen"
             cell.textLabel?.adjustsFontSizeToFitWidth = true
@@ -174,6 +179,7 @@ final class SettingsViewController: UITableViewController {
         case 3: Settings.saveHistory = s.isOn
         case 4: Settings.poCheck = s.isOn
         case 5: Settings.ownPlayer = s.isOn
+        case 6: Settings.autoRotate = s.isOn
         default: break
         }
     }

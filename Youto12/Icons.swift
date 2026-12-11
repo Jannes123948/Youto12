@@ -495,6 +495,24 @@ enum Icons {
         return p
     }
 
+    static let drawClose: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 5, y: 5)); p.addLine(to: CGPoint(x: 19, y: 19))
+        p.move(to: CGPoint(x: 19, y: 5)); p.addLine(to: CGPoint(x: 5, y: 19))
+        stroke(p, 2.2)
+    }
+
+    /// circular arrow: play again from the start
+    static let drawReplay: () -> Void = {
+        let p = UIBezierPath(arcCenter: CGPoint(x: 12, y: 13), radius: 7.5, startAngle: -.pi / 2, endAngle: .pi * 1.2, clockwise: true)
+        stroke(p, 2.2)
+        let a = UIBezierPath()
+        a.move(to: CGPoint(x: 9, y: 2.5))
+        a.addLine(to: CGPoint(x: 12.5, y: 5.5))
+        a.addLine(to: CGPoint(x: 9, y: 8.5))
+        stroke(a, 2.2)
+    }
+
     static let drawBack: () -> Void = {
         let p = UIBezierPath()
         p.move(to: CGPoint(x: 15, y: 4.5))
