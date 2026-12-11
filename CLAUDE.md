@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), `v0.2.5` (⋮ überall rechts, Download-Symbol oben), `v0.2.6` (Download-Quelle/③-Downloads, Warteschlange, Wiederholen), `v0.2.7` (⌄ über dem Video, Start-Tab rot, Shorts-Ton immer), `v0.2.8` (③ lässt abgelehnte Stufen weg), `v0.2.9` (Download-Quellen als Kette, Fehler sichtbar, Nur Ton über ③), `v0.3.0` (aktuell, Shorts-Downloads, Ordner Videos/Shorts, Startseite offline), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), `v0.2.5` (⋮ überall rechts, Download-Symbol oben), `v0.2.6` (Download-Quelle/③-Downloads, Warteschlange, Wiederholen), `v0.2.7` (⌄ über dem Video, Start-Tab rot, Shorts-Ton immer), `v0.2.8` (③ lässt abgelehnte Stufen weg), `v0.2.9` (Download-Quellen als Kette, Fehler sichtbar, Nur Ton über ③), `v0.3.0` (Shorts-Downloads, Ordner Videos/Shorts, Startseite offline), `v0.3.1` (Youto12-Player, Hell/Dunkel), `v0.3.2` (Shorts-Oberfläche neu, Kommentare schreiben), `v0.3.3` (aktuell, Weitere Videos im Vollbild, Restzeit, Von vorne), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -17,21 +17,16 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 - Commit-Nachrichten über Datei (`git commit -F`), weil PowerShell 5.1 Anführungszeichen zerlegt.
 - Größere Python-Patches als Datei im Scratchpad ablegen und ausführen (Heredocs mit „“-Zeichen brachen in Bash ab).
 
-## Stand 10.12.2026 (abends) – hier morgen weitermachen
+## Stand 11.12.2026 – hier weitermachen
 
-- **Aktuell: `v0.3.0`** veröffentlicht, Build grün, auf dem Gerät **ungetestet**. Arbeitsbaum sauber, alles auf `main`.
-- Vom Nutzer bestätigt: ③ spielt (angemeldet), Downloads gehen seit 0.2.9 auch bei Musikvideos.
-- **Zuerst Rückmeldung zu 0.3.0 holen** (bei Fehlern Foto von ⚙ → „Stream-Infos“ bzw. der Download-Fehlermeldung):
-  1. Shorts-Download (⬇ im Shorts-Player, ⋮ an Shorts-Kacheln) – über ③ zuerst, Shorts ≤ 55 s auch Android-DASH.
-  2. Downloads-Tab: Ordner „Videos“/„Shorts“ (Shorts-Ordner nur, wenn Shorts da sind).
-  3. Startseite ohne Internet (Flugmodus): Downloads als Kacheln + Shorts-Reihe darunter, Vorschaubilder offline.
-  4. Heruntergeladenes Video online: ⚙ → Qualität zeigt „<Stufe> (offline)“ + Online-Stufen + „Nur Ton (offline)“.
-  5. Schalter „③: Qualitätsstufen prüfen“ aus → ③ startet schneller? (Nutzer fand ③ langsam.)
-- **Bekannt/offen:** Downloads vor 0.3.0 landen alle im Ordner „Videos“ (auch Shorts) und haben offline kein Vorschaubild;
-  Shorts > 55 s nur über ③/Pi; ③ lehnt bei manchen Videos alle Stufen mit 403 ab (dann greift die Download-Kette).
-- **GitHub Actions:** privates Repo, macOS-Minuten zählen 10×. Am 10.12. war das Limit erreicht, der Nutzer hat es erhöht.
-  Nicht unnötig bauen: nur Doku → Commit mit `[skip ci]`; überholte Builds abbrechen (`gh run cancel`). Mac-Runner
-  stehen manchmal lange in der Warteschlange („capacity constraints“).
+- **Aktuell: `v0.3.3`**, alle Builds grün, auf dem Gerät **ungetestet** (0.3.1–0.3.3 an einem Tag).
+- Zuerst Rückmeldung holen: Youto12-Player (Hoch/Quer, Weitere Videos, Restzeit, Von vorne), Hell/Dunkel,
+  Shorts-Oberfläche + Ladezeit (vorher ~20 s), Like-/Abozahl, Kommentare schreiben (echtes Konto!), Abo auf YouTube.
+- Offen/ungetestet: `createComment` baut die Parameter selbst (YouTube.js-Protobuf), falls YouTube keine liefert;
+  Abo wird bei Anmeldung auch auf YouTube gesetzt (`InnerTube.subscribe`, in `Store.toggleSubscription`).
+- **GitHub Actions:** privates Repo, macOS-Minuten zählen 10×; das Limit war am 10./11.12. mehrfach erreicht
+  (Annotation „spending limit“). Nur Doku → `[skip ci]`; Stream-Test startet bei Push auf HLS.swift/Proxy.swift von
+  selbst → abbrechen, wenn nicht gebraucht. Mac-Runner stehen oft in der Warteschlange.
 
 ## Wünsche des Nutzers (Stand 0.0.5)
 
@@ -257,6 +252,23 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.3.3:** `MoreVideosView.swift`: „Weitere Videos“ im Vollbild (Chips Alle / Von <Kanal> / Ähnlich / Empfehlungen /
+  Kürzlich hochgeladen, große Kacheln, `MoreVideoCard`); Zeit antippen = Restzeit (`showRemaining`), Video zu Ende =
+  Von-vorne-Symbol (`playIcon` 2, `Icons.drawReplay`), Leiste inline 6 pt höher (Punkt wurde vom `videoBox` abgeschnitten),
+  `timeLabel` mit `intrinsicContentSize` (sizeToFit ließ die Polsterung weg → abgeschnitten), `Settings.autoRotate`.
+- **0.3.2:** Shorts-Oberfläche wie YouTube (`ShortActionButton`: Herz+Zahl, Kommentare+Zahl, Speichern, Teilen, Download,
+  Kanalbild; unten Avatar, Name/@handle, Abonnieren, Titel, Pille „Automatisch synchronisiert“; oben Zurück/Suche/⋯ mit
+  Qualität, Tonspur, Geschwindigkeit, Download, Stream-Infos; Navigationsleiste versteckt, Fortschrittsbalken).
+  Like-Zahl aus `next`: `defaultButtonViewModel`/`toggledButtonViewModel` title (= Zahl wenn geliked), `likeStatus`,
+  Kommentarzahl aus `engagementPanelTitleHeaderRenderer.contextualInfo`, Handle aus `canonicalBaseUrl`. Abozahl ±1
+  (`Fmt.bump`, gerundete Zahlen bleiben). Kommentare schreiben (`comment/create_comment`, `CommentsViewController(videoId:)`).
+  Shorts schneller: lange Shorts (> 55 s) starten über Android, ③/Pi lädt nebenher und übernimmt bei 40 s (`longUpgrade`);
+  Zeitlimits 10 s/8 s statt 20 s/12 s.
+- **0.3.1:** Youto12-Player (`VideoPlayerView.swift`, `Settings.ownPlayer`, auch für iOS 27): eigene Steuerung hoch/quer,
+  PiP über `AVPictureInPictureController(playerLayer:)`, Vollbild = `FullscreenPlayerController`. Symbole neu (`Icons.vec`,
+  24er-Raster). Hell/Dunkel/Automatisch (`Settings.appearance`, `Theme` berechnet, `AppDelegate.rebuildUI`). „Original“
+  = auch ungekennzeichnete Spur; ③ ohne und mit Player-Token gleichzeitig. Nur Ton über ③ ohne eigene Tonspur:
+  Ton aus den TS-Stücken (`TSAudio.extract`).
 - **0.3.0:** **Downloads:** Automatisch = ③ zuerst (Nutzer: geht am besten), dann VR → Pi → Android; Shorts ≤ 55 s
   zusätzlich über die Android-DASH-Spuren (`downloadSource(short:length:)`). Shorts-Player hat ⬇ (`ShortCell.onDownload`,
   grün = vorhanden), spielt Heruntergeladenes zuerst (`fetch`). Downloads-Tab = laufende + Ordner „Videos“/„Shorts“
