@@ -40,6 +40,7 @@
 		A1B000000000000000000031 /* AltSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000031 /* AltSources.swift */; };
 		A1B000000000000000000032 /* Downloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000032 /* Downloads.swift */; };
 		A1B000000000000000000033 /* DownloadsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000033 /* DownloadsViewController.swift */; };
+		A1B000000000000000000034 /* VideoPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000034 /* VideoPlayerView.swift */; };
 		A1B000000000000000000050 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000050 /* LaunchScreen.storyboard */; };
 		A1B000000000000000000051 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1F000000000000000000051 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
@@ -78,6 +79,7 @@
 		A1F000000000000000000031 /* AltSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AltSources.swift; sourceTree = "<group>"; };
 		A1F000000000000000000032 /* Downloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Downloads.swift; sourceTree = "<group>"; };
 		A1F000000000000000000033 /* DownloadsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsViewController.swift; sourceTree = "<group>"; };
+		A1F000000000000000000034 /* VideoPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlayerView.swift; sourceTree = "<group>"; };
 		A1F000000000000000000050 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		A1F000000000000000000051 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A1F000000000000000000060 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -139,6 +141,7 @@
 				A1F000000000000000000031 /* AltSources.swift */,
 				A1F000000000000000000032 /* Downloads.swift */,
 				A1F000000000000000000033 /* DownloadsViewController.swift */,
+				A1F000000000000000000034 /* VideoPlayerView.swift */,
 				A1F000000000000000000050 /* LaunchScreen.storyboard */,
 				A1F000000000000000000051 /* Assets.xcassets */,
 				A1F000000000000000000060 /* Info.plist */,
@@ -257,6 +260,7 @@
 				A1B000000000000000000031 /* AltSources.swift in Sources */,
 				A1B000000000000000000032 /* Downloads.swift in Sources */,
 				A1B000000000000000000033 /* DownloadsViewController.swift in Sources */,
+				A1B000000000000000000034 /* VideoPlayerView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

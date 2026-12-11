@@ -32,7 +32,7 @@ final class VideoCell: UITableViewCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = Theme.bg
         selectedBackgroundView = Theme.selectionView()
-        Icons.set(moreButton, Icons.more)
+        Icons.set(moreButton, Icons.more, tint: Theme.text)
         moreButton.tintColor = Theme.secondary
         moreButton.isHidden = true
         moreButton.translatesAutoresizingMaskIntoConstraints = false

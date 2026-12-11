@@ -185,6 +185,21 @@ enum Settings {
         set { d.set(newValue, forKey: "poCheck") }
     }
 
+    /// own player (like the usual video apps) instead of Apple's AVPlayerViewController, which does not show on
+    /// iOS 26/27 in our page; works from iOS 12 on
+    static var ownPlayer: Bool {
+        get { return d.object(forKey: "ownPlayer") as? Bool ?? true }
+        set { d.set(newValue, forKey: "ownPlayer") }
+    }
+
+    /// "auto" (like iOS), "light", "dark"
+    static var appearance: String {
+        get { return d.string(forKey: "appearance") ?? "auto" }
+        set { d.set(newValue, forKey: "appearance") }
+    }
+    static let appearances: [(String, String)] = [("auto", "Automatisch (wie iOS)"), ("light", "Hell"), ("dark", "Dunkel")]
+    static var appearanceTitle: String { return appearances.first { $0.0 == appearance }?.1 ?? "Automatisch" }
+
     static var backgroundAudio: Bool {
         get { return d.bool(forKey: "backgroundAudio") }
         set { d.set(newValue, forKey: "backgroundAudio") }

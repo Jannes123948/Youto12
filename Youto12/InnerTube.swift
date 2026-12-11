@@ -669,6 +669,15 @@ final class InnerTube {
         }
     }
 
+    /// Dislike or remove it (logged in only).
+    func dislike(_ videoId: String, remove: Bool, done: @escaping (Bool) -> Void) {
+        post(remove ? "like/removelike" : "like/dislike", web, ["target": ["videoId": videoId]]) { r in
+            var ok = false
+            if case .success = r { ok = true }
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
     // MARK: Suchvorschläge
 
     /// YouTube's search suggestions while typing (like in the app). Calls back on the main thread, [] on errors.

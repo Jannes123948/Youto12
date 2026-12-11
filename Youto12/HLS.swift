@@ -426,7 +426,10 @@ enum AudioTracks {
         let pref = (rawPref ?? preference).lowercased()
         switch pref {
         case "original":
+            // the original voice; a track not marked as dubbed is the original as well (user: with "Original"
+            // the German dub played when no track carried the mark)
             if kind == "original" { return 0 }
+            if kind.isEmpty { return 1 }
         case "auto":
             if lang == "de" || lang.hasPrefix("de-") { return 0 }
             if kind == "original" { return 1 }
@@ -448,8 +451,11 @@ enum AudioTracks {
         func rank(_ o: AVMediaSelectionOption) -> Int {
             let lang = o.extendedLanguageTag ?? o.locale?.languageCode ?? ""
             let name = o.displayName.lowercased()
+            // ("ki" alone also matched "Türkisch")
             let kind = name.contains("original") ? "original"
-                : (name.contains("ki") || name.contains("auto") ? "dubbed-auto" : "")
+                : (name.contains("(ki") || name.contains("ki-synchron") || name.contains("dubbed-auto")
+                    || name.contains("auto-dub")) ? "dubbed-auto"
+                : (name.contains("synchron") || name.contains("dubbed")) ? "dubbed" : ""
             return score(lang: lang, kind: kind, pref: pref)
         }
         guard let best = g.options.min(by: { rank($0) < rank($1) }) else { return }

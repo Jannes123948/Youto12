@@ -43,9 +43,9 @@ final class SearchViewController: UIViewController, UITableViewDataSource, UITab
 
         searchController.obscuresBackgroundDuringPresentation = false
         searchController.searchBar.placeholder = "YouTube durchsuchen"
-        searchController.searchBar.barStyle = .black
-        searchController.searchBar.keyboardAppearance = .dark
-        searchController.searchBar.tintColor = .white
+        searchController.searchBar.barStyle = Theme.barStyle
+        searchController.searchBar.keyboardAppearance = Theme.keyboard
+        searchController.searchBar.tintColor = Theme.text
         searchController.searchBar.delegate = self
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false

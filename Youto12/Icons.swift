@@ -12,6 +12,18 @@ enum Icons {
         return img.withRenderingMode(.alwaysTemplate)
     }
 
+    /// Drawn in a 24 × 24 grid and scaled to `size` (sharp at every size, for the player's big buttons)
+    static func vec(_ size: CGFloat, _ draw: () -> Void) -> UIImage {
+        let r = UIGraphicsImageRenderer(size: CGSize(width: size, height: size))
+        let img = r.image { ctx in
+            ctx.cgContext.scaleBy(x: size / 24, y: size / 24)
+            UIColor.black.setStroke()
+            UIColor.black.setFill()
+            draw()
+        }
+        return img.withRenderingMode(.alwaysTemplate)
+    }
+
     private static func stroke(_ p: UIBezierPath, _ width: CGFloat) {
         p.lineWidth = width
         p.lineCapStyle = .round
@@ -108,31 +120,12 @@ enum Icons {
         stroke(p, 2)
     }
 
-    static let settings: UIImage = make {
-        let p = UIBezierPath()
-        let c = CGPoint(x: 13, y: 13)
-        let n = 32
-        for j in 0...n {
-            let a = CGFloat(j) * 2 * .pi / CGFloat(n)
-            let r: CGFloat = (j % 4) < 2 ? 11 : 8.2
-            let pt = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
-            if j == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-        }
-        p.close()
-        stroke(p, 1.7)
-        stroke(UIBezierPath(ovalIn: CGRect(x: 9.5, y: 9.5, width: 7, height: 7)), 1.8)
-    }
+    static let settings: UIImage = vec(26, drawGear)
 
     // MARK: Button and menu symbols (instead of text characters: those sit too high and get an underline
     // when the iOS setting "Button Shapes" is on)
 
-    static let chevronDown: UIImage = make {
-        let p = UIBezierPath()
-        p.move(to: CGPoint(x: 6, y: 10))
-        p.addLine(to: CGPoint(x: 13, y: 17))
-        p.addLine(to: CGPoint(x: 20, y: 10))
-        stroke(p, 2.4)
-    }
+    static let chevronDown: UIImage = vec(26, drawChevronDown)
 
     static let close: UIImage = make {
         let p = UIBezierPath()
@@ -143,25 +136,11 @@ enum Icons {
         stroke(p, 2.2)
     }
 
-    static let more: UIImage = make {
-        for y in [6, 13, 20] as [CGFloat] {
-            UIBezierPath(ovalIn: CGRect(x: 11.2, y: y - 1.8, width: 3.6, height: 3.6)).fill()
-        }
-    }
+    static let more: UIImage = vec(26, drawMore)
 
-    static let play: UIImage = make {
-        let t = UIBezierPath()
-        t.move(to: CGPoint(x: 8, y: 5))
-        t.addLine(to: CGPoint(x: 8, y: 21))
-        t.addLine(to: CGPoint(x: 21, y: 13))
-        t.close()
-        t.fill()
-    }
+    static let play: UIImage = vec(26, drawPlay)
 
-    static let pause: UIImage = make {
-        UIBezierPath(roundedRect: CGRect(x: 7, y: 5, width: 4, height: 16), cornerRadius: 1).fill()
-        UIBezierPath(roundedRect: CGRect(x: 15, y: 5, width: 4, height: 16), cornerRadius: 1).fill()
-    }
+    static let pause: UIImage = vec(26, drawPause)
 
     static let info: UIImage = make {
         stroke(UIBezierPath(ovalIn: CGRect(x: 3, y: 3, width: 20, height: 20)), 2)
@@ -197,17 +176,7 @@ enum Icons {
         UIBezierPath(ovalIn: CGRect(x: 11, y: 14, width: 4, height: 4)).fill()
     }
 
-    static let captions: UIImage = make {
-        stroke(UIBezierPath(roundedRect: CGRect(x: 2.5, y: 5.5, width: 21, height: 15), cornerRadius: 3), 2)
-        let p = UIBezierPath()
-        p.move(to: CGPoint(x: 6.5, y: 13))
-        p.addLine(to: CGPoint(x: 11, y: 13))
-        p.move(to: CGPoint(x: 13.5, y: 13))
-        p.addLine(to: CGPoint(x: 19.5, y: 13))
-        p.move(to: CGPoint(x: 6.5, y: 16.5))
-        p.addLine(to: CGPoint(x: 15, y: 16.5))
-        stroke(p, 1.8)
-    }
+    static let captions: UIImage = vec(26, drawCC)
 
     static let audio: UIImage = make {
         let s = UIBezierPath()
@@ -223,15 +192,7 @@ enum Icons {
         stroke(UIBezierPath(arcCenter: CGPoint(x: 14, y: 13), radius: 9, startAngle: -.pi / 3.2, endAngle: .pi / 3.2, clockwise: true), 1.8)
     }
 
-    static let share: UIImage = make {
-        let p = UIBezierPath()
-        p.move(to: CGPoint(x: 9, y: 6))
-        p.addLine(to: CGPoint(x: 20, y: 6))
-        p.addLine(to: CGPoint(x: 20, y: 17))
-        p.move(to: CGPoint(x: 20, y: 6))
-        p.addLine(to: CGPoint(x: 6, y: 20))
-        stroke(p, 2.2)
-    }
+    static let share: UIImage = vec(26, drawShare)
 
     static let person: UIImage = make {
         stroke(UIBezierPath(ovalIn: CGRect(x: 8.5, y: 3, width: 9, height: 9)), 2)
@@ -322,6 +283,203 @@ enum Icons {
         p.fill()
     }
 
+    // MARK: Player and action symbols (24 grid, outlined like the usual video apps)
+
+    /// Gear with eight rounded teeth and a round hole
+    static let drawGear: () -> Void = {
+        let c = CGPoint(x: 12, y: 12)
+        let teeth = 8
+        let outer: CGFloat = 10.2, inner: CGFloat = 7.6
+        let step = 2 * CGFloat.pi / CGFloat(teeth)
+        let p = UIBezierPath()
+        for i in 0..<teeth {
+            let a = CGFloat(i) * step - .pi / 2
+            let pts: [(CGFloat, CGFloat)] = [(a - step * 0.5, inner), (a - step * 0.22, inner),
+                                             (a - step * 0.15, outer), (a + step * 0.15, outer),
+                                             (a + step * 0.22, inner)]
+            for (j, (ang, r)) in pts.enumerated() {
+                let pt = CGPoint(x: c.x + cos(ang) * r, y: c.y + sin(ang) * r)
+                if i == 0 && j == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+        }
+        p.close()
+        stroke(p, 1.9)
+        stroke(UIBezierPath(ovalIn: CGRect(x: 8.6, y: 8.6, width: 6.8, height: 6.8)), 1.9)
+    }
+
+    /// "CC" in a rounded box
+    static let drawCC: () -> Void = {
+        stroke(UIBezierPath(roundedRect: CGRect(x: 2, y: 4.5, width: 20, height: 15), cornerRadius: 2.5), 1.9)
+        for x in [8.2, 15.4] as [CGFloat] {
+            let arc = UIBezierPath(arcCenter: CGPoint(x: x, y: 12), radius: 3, startAngle: .pi * 0.28,
+                                   endAngle: -.pi * 0.28, clockwise: true)
+            stroke(arc, 1.9)
+        }
+    }
+
+    static let drawChevronDown: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 5, y: 9))
+        p.addLine(to: CGPoint(x: 12, y: 16))
+        p.addLine(to: CGPoint(x: 19, y: 9))
+        stroke(p, 2.2)
+    }
+
+    /// three dots side by side
+    static let drawMore: () -> Void = {
+        for x in [5, 12, 19] as [CGFloat] {
+            UIBezierPath(ovalIn: CGRect(x: x - 2, y: 10, width: 4, height: 4)).fill()
+        }
+    }
+
+    static let drawPlay: () -> Void = {
+        let t = UIBezierPath()
+        t.move(to: CGPoint(x: 7, y: 4.5))
+        t.addLine(to: CGPoint(x: 7, y: 19.5))
+        t.addLine(to: CGPoint(x: 19.5, y: 12))
+        t.close()
+        t.lineJoinStyle = .round
+        t.lineWidth = 2
+        t.fill()
+        t.stroke()
+    }
+
+    static let drawPause: () -> Void = {
+        UIBezierPath(roundedRect: CGRect(x: 6, y: 4.5, width: 4.2, height: 15), cornerRadius: 1.3).fill()
+        UIBezierPath(roundedRect: CGRect(x: 13.8, y: 4.5, width: 4.2, height: 15), cornerRadius: 1.3).fill()
+    }
+
+    /// back to the start / previous video: bar + triangle to the left
+    static let drawPrevious: () -> Void = {
+        UIBezierPath(roundedRect: CGRect(x: 5, y: 5.5, width: 2.4, height: 13), cornerRadius: 1).fill()
+        let t = UIBezierPath()
+        t.move(to: CGPoint(x: 19, y: 5.5))
+        t.addLine(to: CGPoint(x: 19, y: 18.5))
+        t.addLine(to: CGPoint(x: 8.8, y: 12))
+        t.close()
+        t.lineJoinStyle = .round
+        t.lineWidth = 1.5
+        t.fill()
+        t.stroke()
+    }
+
+    static let drawNext: () -> Void = {
+        UIBezierPath(roundedRect: CGRect(x: 16.6, y: 5.5, width: 2.4, height: 13), cornerRadius: 1).fill()
+        let t = UIBezierPath()
+        t.move(to: CGPoint(x: 5, y: 5.5))
+        t.addLine(to: CGPoint(x: 5, y: 18.5))
+        t.addLine(to: CGPoint(x: 15.2, y: 12))
+        t.close()
+        t.lineJoinStyle = .round
+        t.lineWidth = 1.5
+        t.fill()
+        t.stroke()
+    }
+
+    /// full screen: arrows to the top left and the bottom right
+    static let drawEnterFull: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 4, y: 10)); p.addLine(to: CGPoint(x: 4, y: 4)); p.addLine(to: CGPoint(x: 10, y: 4))
+        p.move(to: CGPoint(x: 4, y: 4)); p.addLine(to: CGPoint(x: 10.5, y: 10.5))
+        p.move(to: CGPoint(x: 20, y: 14)); p.addLine(to: CGPoint(x: 20, y: 20)); p.addLine(to: CGPoint(x: 14, y: 20))
+        p.move(to: CGPoint(x: 20, y: 20)); p.addLine(to: CGPoint(x: 13.5, y: 13.5))
+        stroke(p, 2)
+    }
+
+    /// leave full screen: arrows pointing inwards (top right and bottom left)
+    static let drawExitFull: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 14, y: 4)); p.addLine(to: CGPoint(x: 14, y: 10)); p.addLine(to: CGPoint(x: 20, y: 10))
+        p.move(to: CGPoint(x: 14, y: 10)); p.addLine(to: CGPoint(x: 20.5, y: 3.5))
+        p.move(to: CGPoint(x: 10, y: 20)); p.addLine(to: CGPoint(x: 10, y: 14)); p.addLine(to: CGPoint(x: 4, y: 14))
+        p.move(to: CGPoint(x: 10, y: 14)); p.addLine(to: CGPoint(x: 3.5, y: 20.5))
+        stroke(p, 2)
+    }
+
+    /// thumb up (outline): cuff on the left, hand with the thumb up
+    static let drawThumbUp: () -> Void = {
+        stroke(UIBezierPath(roundedRect: CGRect(x: 2.8, y: 10, width: 3.8, height: 10.5), cornerRadius: 1), 1.8)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 6.6, y: 10.5))
+        p.addLine(to: CGPoint(x: 10.6, y: 3.6))
+        p.addCurve(to: CGPoint(x: 13.4, y: 6), controlPoint1: CGPoint(x: 12.2, y: 3.2), controlPoint2: CGPoint(x: 13.8, y: 4.3))
+        p.addLine(to: CGPoint(x: 12.6, y: 9.4))
+        p.addLine(to: CGPoint(x: 18.6, y: 9.4))
+        p.addCurve(to: CGPoint(x: 20.8, y: 12), controlPoint1: CGPoint(x: 20.2, y: 9.4), controlPoint2: CGPoint(x: 21.1, y: 10.7))
+        p.addLine(to: CGPoint(x: 19.4, y: 18.6))
+        p.addCurve(to: CGPoint(x: 17.2, y: 20.5), controlPoint1: CGPoint(x: 19.1, y: 19.8), controlPoint2: CGPoint(x: 18.3, y: 20.5))
+        p.addLine(to: CGPoint(x: 6.6, y: 20.5))
+        stroke(p, 1.8)
+    }
+
+    static let drawThumbDown: () -> Void = {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.saveGState()
+        ctx.translateBy(x: 24, y: 24)
+        ctx.rotate(by: .pi)
+        drawThumbUp()
+        ctx.restoreGState()
+    }
+
+    /// speech bubble with lines (comments)
+    static let drawComment: () -> Void = {
+        let p = UIBezierPath(roundedRect: CGRect(x: 3, y: 3.5, width: 18, height: 13.5), cornerRadius: 2.5)
+        stroke(p, 1.8)
+        let tail = UIBezierPath()
+        tail.move(to: CGPoint(x: 7, y: 17))
+        tail.addLine(to: CGPoint(x: 7, y: 21))
+        tail.addLine(to: CGPoint(x: 11.5, y: 17))
+        stroke(tail, 1.8)
+        let lines = UIBezierPath()
+        lines.move(to: CGPoint(x: 7, y: 8.5)); lines.addLine(to: CGPoint(x: 17, y: 8.5))
+        lines.move(to: CGPoint(x: 7, y: 12)); lines.addLine(to: CGPoint(x: 14, y: 12))
+        stroke(lines, 1.8)
+    }
+
+    static let drawBookmark: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 6, y: 3.5))
+        p.addLine(to: CGPoint(x: 18, y: 3.5))
+        p.addLine(to: CGPoint(x: 18, y: 20.5))
+        p.addLine(to: CGPoint(x: 12, y: 16))
+        p.addLine(to: CGPoint(x: 6, y: 20.5))
+        p.close()
+        stroke(p, 1.9)
+    }
+
+    static let drawBookmarkFilled: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 6, y: 3.5))
+        p.addLine(to: CGPoint(x: 18, y: 3.5))
+        p.addLine(to: CGPoint(x: 18, y: 20.5))
+        p.addLine(to: CGPoint(x: 12, y: 16))
+        p.addLine(to: CGPoint(x: 6, y: 20.5))
+        p.close()
+        p.lineJoinStyle = .round
+        p.lineWidth = 1.9
+        p.fill()
+        p.stroke()
+    }
+
+    /// curved arrow to the right (share)
+    static let drawShare: () -> Void = {
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 13, y: 4.5))
+        p.addLine(to: CGPoint(x: 21, y: 11.5))
+        p.addLine(to: CGPoint(x: 13, y: 18.5))
+        p.addLine(to: CGPoint(x: 13, y: 14.6))
+        p.addCurve(to: CGPoint(x: 3, y: 19.5), controlPoint1: CGPoint(x: 8.5, y: 14.4), controlPoint2: CGPoint(x: 5.2, y: 16.2))
+        p.addCurve(to: CGPoint(x: 13, y: 8.4), controlPoint1: CGPoint(x: 3.6, y: 12.5), controlPoint2: CGPoint(x: 7.4, y: 8.8))
+        p.close()
+        stroke(p, 1.8)
+    }
+
+    static let thumbUp: UIImage = vec(26, drawThumbUp)
+    static let thumbDown: UIImage = vec(26, drawThumbDown)
+    static let comment: UIImage = vec(26, drawComment)
+    static let bookmark: UIImage = vec(26, drawBookmark)
+    static let bookmarkFilled: UIImage = vec(26, drawBookmarkFilled)
+
     /// Menu symbol for the short text codes used in `MenuEntry.icon`
     static func menu(_ code: String) -> UIImage? {
         switch code {
@@ -342,10 +500,10 @@ enum Icons {
     }
 
     /// Image button in white, centered (no text, so no underline and no wrong height).
-    static func set(_ button: UIButton, _ image: UIImage) {
+    static func set(_ button: UIButton, _ image: UIImage, tint: UIColor = .white) {
         button.setTitle(nil, for: .normal)
         button.setImage(image, for: .normal)
-        button.tintColor = .white
+        button.tintColor = tint
         button.imageView?.contentMode = .scaleAspectFit
         button.contentVerticalAlignment = .center
         button.contentHorizontalAlignment = .center

@@ -17,10 +17,43 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // ③ needs BotGuard (hidden web view) and the TV player script: prepare both before the first video
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { InnerTube.shared.warmUpPoToken() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { SubscriptionsViewController.syncFromYouTube() }
+        AppDelegate.followSystemAppearance()
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
         wentToBackground = Date()
+    }
+
+    /// system dialogs (alerts, keyboard) in the same look; automatic = as iOS
+    static func styleWindow(_ w: UIWindow) {
+        w.backgroundColor = Theme.bg
+        if #available(iOS 13.0, *) {
+            w.overrideUserInterfaceStyle = Settings.appearance == "auto" ? .unspecified : (Theme.dark ? .dark : .light)
+        }
+    }
+
+    /// Light/dark changed: build the screens again with the new colors (an open video is closed).
+    /// `openSettings`: back to the settings (the change was made there).
+    func rebuildUI(openSettings: Bool) {
+        MainTabBarController.shared?.closePlayer()
+        Theme.refresh()
+        Theme.apply()
+        guard let w = window else { return }
+        AppDelegate.styleWindow(w)
+        let root = MainTabBarController()
+        w.rootViewController = root
+        if openSettings, let last = root.viewControllers?.last as? UINavigationController {
+            root.selectedViewController = last
+            last.pushViewController(SettingsViewController(), animated: false)
+        }
+    }
+
+    /// automatic: iOS switched between light and dark (not while a video is open)
+    static func followSystemAppearance() {
+        guard Settings.appearance == "auto", Theme.wantsDark != Theme.dark,
+              PlayerManager.shared.current == nil,
+              let app = UIApplication.shared.delegate as? AppDelegate else { return }
+        app.rebuildUI(openSettings: false)
     }
 
     func application(_ application: UIApplication,
@@ -30,10 +63,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         ServerCheck.refresh()
         LocalProxy.shared.start()
         NetState.shared.start()
+        Theme.refresh()
         Theme.apply()
         PlayerManager.activateAudio(active: false)
         let w = UIWindow(frame: UIScreen.main.bounds)
-        w.backgroundColor = Theme.bg
+        AppDelegate.styleWindow(w)
         w.rootViewController = MainTabBarController()
         w.makeKeyAndVisible()
         window = w
@@ -117,8 +151,8 @@ final class MainTabBarController: UITabBarController {
     private func nav(_ vc: UIViewController, _ title: String, _ icon: UIImage) -> UINavigationController {
         vc.title = title
         let n = UINavigationController(rootViewController: vc)
-        n.navigationBar.barStyle = .black
-        n.navigationBar.tintColor = .white
+        n.navigationBar.barStyle = Theme.barStyle
+        n.navigationBar.tintColor = Theme.text
         n.tabBarItem = UITabBarItem(title: title, image: icon, selectedImage: icon)
         return n
     }
@@ -137,7 +171,15 @@ final class MainTabBarController: UITabBarController {
         }
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
+    /// over the video page (black at the top) always light
+    override var preferredStatusBarStyle: UIStatusBarStyle { return playerCoversLists ? .lightContent : Theme.statusBar }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        if #available(iOS 13.0, *), traitCollection.userInterfaceStyle != previous?.userInterfaceStyle {
+            DispatchQueue.main.async { AppDelegate.followSystemAppearance() }
+        }
+    }
 
     // MARK: Player
 

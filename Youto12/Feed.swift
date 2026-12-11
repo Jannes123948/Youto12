@@ -11,7 +11,7 @@ final class BrandView: UIView {
         let label = UILabel(frame: CGRect(x: 29, y: 0, width: 95, height: 30))
         label.text = "Youto12"
         label.font = UIFont.systemFont(ofSize: 20, weight: .heavy)
-        label.textColor = .white
+        label.textColor = Theme.text
         addSubview(label)
     }
 
@@ -140,8 +140,8 @@ final class ChipBar: UIView {
     private func update() {
         for b in buttons {
             let on = b.tag == selected
-            b.backgroundColor = on ? .white : Theme.card
-            b.setTitleColor(on ? .black : .white, for: .normal)
+            b.backgroundColor = on ? Theme.text : Theme.card
+            b.setTitleColor(on ? Theme.bg : Theme.text, for: .normal)
         }
     }
 }
@@ -191,13 +191,13 @@ final class FeedCell: UITableViewCell {
         avatar.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(channelTapped)))
 
         titleLabel.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-        titleLabel.textColor = .white
+        titleLabel.textColor = Theme.text
         titleLabel.numberOfLines = 2
         metaLabel.font = UIFont.systemFont(ofSize: 12)
         metaLabel.textColor = Theme.secondary
         metaLabel.numberOfLines = 1
 
-        Icons.set(moreButton, Icons.more)
+        Icons.set(moreButton, Icons.more, tint: Theme.text)
         moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
 
         for v in [thumb, avatar, titleLabel, metaLabel, moreButton] as [UIView] {
@@ -317,7 +317,7 @@ final class ShortsShelfCell: UITableViewCell, UICollectionViewDataSource, UIColl
         icon.bounds = CGRect(x: 0, y: -5, width: 22, height: 22)
         let title = NSMutableAttributedString(attributedString: NSAttributedString(attachment: icon))
         title.append(NSAttributedString(string: "  Shorts", attributes: [
-            .font: UIFont.systemFont(ofSize: 18, weight: .bold), .foregroundColor: UIColor.white]))
+            .font: UIFont.systemFont(ofSize: 18, weight: .bold), .foregroundColor: Theme.text]))
         header.attributedText = title
         header.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(header)

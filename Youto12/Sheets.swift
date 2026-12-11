@@ -24,7 +24,7 @@ final class BottomSheetController: UIViewController {
 
     required init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle { return Theme.statusBar }
 
     private var headerHeight: CGFloat { return titleText == nil ? 22 : 56 }
 
@@ -53,12 +53,12 @@ final class BottomSheetController: UIViewController {
 
         titleLabel.text = titleText
         titleLabel.font = UIFont.systemFont(ofSize: 18, weight: .bold)
-        titleLabel.textColor = .white
+        titleLabel.textColor = Theme.text
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(titleLabel)
 
         let close = UIButton(type: .system)
-        Icons.set(close, Icons.close)
+        Icons.set(close, Icons.close, tint: Theme.text)
         close.imageEdgeInsets = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         close.translatesAutoresizingMaskIntoConstraints = false
@@ -207,7 +207,7 @@ final class MenuViewController: UITableViewController {
         tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
         tableView.rowHeight = rowHeight
-        tableView.indicatorStyle = .white
+        tableView.indicatorStyle = Theme.indicator
         updateSize()
     }
 
@@ -224,11 +224,11 @@ final class MenuViewController: UITableViewController {
         let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
         cell.backgroundColor = .clear
         cell.selectedBackgroundView = Theme.selectionView()
-        cell.textLabel?.textColor = .white
+        cell.textLabel?.textColor = Theme.text
         cell.textLabel?.font = UIFont.systemFont(ofSize: 16)
         cell.detailTextLabel?.textColor = Theme.secondary
         cell.detailTextLabel?.font = UIFont.systemFont(ofSize: 14)
-        cell.tintColor = .white
+        cell.tintColor = Theme.text
         if hasBack && indexPath.row == 0 {
             cell.textLabel?.text = "‹   " + (page.title ?? "Zurück")
             cell.textLabel?.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
@@ -237,7 +237,7 @@ final class MenuViewController: UITableViewController {
         let e = page.entries[indexPath.row - (hasBack ? 1 : 0)]
         if let code = e.icon, let img = Icons.menu(code) {
             cell.imageView?.image = img
-            cell.imageView?.tintColor = .white
+            cell.imageView?.tintColor = Theme.text
             cell.textLabel?.text = e.title
         } else {
             cell.textLabel?.text = (e.icon.map { $0 + "   " } ?? "") + e.title
@@ -308,7 +308,7 @@ final class DescriptionViewController: UIViewController {
         text.backgroundColor = .clear
         text.isEditable = false
         text.dataDetectorTypes = [.link]
-        text.indicatorStyle = .white
+        text.indicatorStyle = Theme.indicator
         text.textContainerInset = UIEdgeInsets(top: 4, left: 12, bottom: 30, right: 12)
         text.linkTextAttributes = [NSAttributedString.Key.foregroundColor: UIColor(red: 0.45, green: 0.7, blue: 1, alpha: 1)]
         text.translatesAutoresizingMaskIntoConstraints = false
@@ -322,18 +322,18 @@ final class DescriptionViewController: UIViewController {
 
         let out = NSMutableAttributedString()
         out.append(NSAttributedString(string: video.title + "\n\n", attributes: [
-            .font: UIFont.systemFont(ofSize: 18, weight: .bold), .foregroundColor: UIColor.white]))
+            .font: UIFont.systemFont(ofSize: 18, weight: .bold), .foregroundColor: Theme.text]))
         var stats: [String] = []
         if let l = details?.likeText { stats.append("👍 " + l) }
         if let v = video.viewText { stats.append(v) }
         if let d = details?.dateText ?? video.publishedText { stats.append(d) }
         if !stats.isEmpty {
             out.append(NSAttributedString(string: stats.joined(separator: "   ·   ") + "\n\n", attributes: [
-                .font: UIFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: UIColor.white]))
+                .font: UIFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: Theme.text]))
         }
         let desc = details?.description ?? ""
         out.append(NSAttributedString(string: desc.isEmpty ? "Keine Beschreibung." : desc, attributes: [
-            .font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor(white: 0.88, alpha: 1)]))
+            .font: UIFont.systemFont(ofSize: 15), .foregroundColor: Theme.text.withAlphaComponent(0.88)]))
         text.attributedText = out
     }
 }
@@ -358,7 +358,7 @@ final class CommentCell: UITableViewCell {
         header.font = UIFont.systemFont(ofSize: 12)
         header.textColor = Theme.secondary
         body.font = UIFont.systemFont(ofSize: 14)
-        body.textColor = .white
+        body.textColor = Theme.text
         body.numberOfLines = 0
         footer.font = UIFont.systemFont(ofSize: 12)
         footer.textColor = Theme.secondary
@@ -414,7 +414,7 @@ final class CommentsViewController: UITableViewController {
         super.viewDidLoad()
         tableView.backgroundColor = .clear
         tableView.separatorColor = Theme.separator
-        tableView.indicatorStyle = .white
+        tableView.indicatorStyle = Theme.indicator
         tableView.estimatedRowHeight = 90
         tableView.rowHeight = UITableView.automaticDimension
         tableView.register(CommentCell.self, forCellReuseIdentifier: CommentCell.reuse)

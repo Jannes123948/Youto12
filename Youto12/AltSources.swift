@@ -222,36 +222,59 @@ extension InnerTube {
                 timesLock.unlock()
                 done(.success(d))
             }
-            // 1. fast: without player token (skipped after a 403 for this video)
-            let fast: (@escaping (Result<(VideoDetails, String), Error>) -> Void) -> Void = { cb in
-                if level > 0 { return cb(.failure(APIError.message("übersprungen (403 beim Abspielen)"))) }
-                self.poTokenAttempt(id, vd, playerToken: nil, streamTokenFirst: false, mark: mark, done: cb)
+            // both ways at the same time (before: the token way only started after the fast way had failed,
+            // user: ③ slow): 1. without player token, 2. with player token as soon as BotGuard has it.
+            // The first that works wins; an error only when both failed.
+            let lock = NSLock()
+            var settled = false
+            var pending = 2
+            var errors: [String] = []
+            let win: (VideoDetails, String) -> Void = { d, how in
+                lock.lock()
+                if settled { lock.unlock(); return }
+                settled = true
+                lock.unlock()
+                finished(d, how)
             }
-            fast { r in
-                switch r {
-                case .success(let (d, how)):
-                    finished(d, "Player-Token: nicht nötig, " + how)
-                case .failure(let e1):
-                    DispatchQueue.main.async {     // tokenResult/tokenWaiter live on the main thread
-                        // 2. with player token (+ signature timestamp), as up to 0.2.3
-                        let slow: () -> Void = {
-                            guard case .success(let pt)? = tokenResult, let token = pt[id] else {
-                                if case .failure(let e)? = tokenResult {
-                                    return fail(e1.localizedDescription + " / Token: " + e.localizedDescription)
-                                }
-                                return fail(e1.localizedDescription + " / kein Token erzeugt.")
-                            }
-                            mark("Token")
-                            self.poTokenAttempt(id, vd, playerToken: token, streamTokenFirst: level >= 2, mark: mark) { r2 in
-                                switch r2 {
-                                case .success(let (d, how)): finished(d, "Player-Token: ja, " + how)
-                                case .failure(let e2): fail("ohne Token: " + e1.localizedDescription + " / mit Token: " + e2.localizedDescription)
-                                }
-                            }
-                        }
-                        if tokenResult != nil { slow() } else { tokenWaiter = slow }
+            let lose: (String) -> Void = { why in
+                lock.lock()
+                errors.append(why)
+                pending -= 1
+                let last = pending == 0 && !settled
+                if last { settled = true }
+                let all = errors.joined(separator: " / ")
+                lock.unlock()
+                if last { fail(all) }
+            }
+            if level > 0 {
+                lose("ohne Token: übersprungen (403 beim Abspielen)")
+            } else {
+                self.poTokenAttempt(id, vd, playerToken: nil, streamTokenFirst: false, mark: mark) { r in
+                    switch r {
+                    case .success(let (d, how)): win(d, "Player-Token: nicht nötig, " + how)
+                    case .failure(let e): lose("ohne Token: " + e.localizedDescription)
                     }
                 }
+            }
+            let slow: (Result<[String: String], Error>) -> Void = { r in
+                lock.lock()
+                let already = settled
+                lock.unlock()
+                if already { return }           // the fast way already plays
+                guard case .success(let pt) = r, let token = pt[id] else {
+                    if case .failure(let e) = r { return lose("Token: " + e.localizedDescription) }
+                    return lose("kein Token erzeugt")
+                }
+                mark("Token")
+                self.poTokenAttempt(id, vd, playerToken: token, streamTokenFirst: level >= 2, mark: mark) { r2 in
+                    switch r2 {
+                    case .success(let (d, how)): win(d, "Player-Token: ja, " + how)
+                    case .failure(let e2): lose("mit Token: " + e2.localizedDescription)
+                    }
+                }
+            }
+            DispatchQueue.main.async {     // tokenResult/tokenWaiter live on the main thread
+                if let r = tokenResult { slow(r) } else { tokenWaiter = { if let r = tokenResult { slow(r) } } }
             }
         }
     }

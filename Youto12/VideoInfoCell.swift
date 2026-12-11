@@ -40,7 +40,7 @@ final class VideoInfoCell: UITableViewCell {
         selectionStyle = .none
 
         titleLabel.font = UIFont.systemFont(ofSize: 18, weight: .bold)
-        titleLabel.textColor = .white
+        titleLabel.textColor = Theme.text
         titleLabel.numberOfLines = 2
         metaLabel.font = UIFont.systemFont(ofSize: 12)
         metaLabel.textColor = Theme.secondary
@@ -59,7 +59,7 @@ final class VideoInfoCell: UITableViewCell {
         avatar.widthAnchor.constraint(equalToConstant: 36).isActive = true
         avatar.heightAnchor.constraint(equalToConstant: 36).isActive = true
         authorLabel.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-        authorLabel.textColor = .white
+        authorLabel.textColor = Theme.text
         subsLabel.font = UIFont.systemFont(ofSize: 12)
         subsLabel.textColor = Theme.secondary
         let names = UIStackView(arrangedSubviews: [authorLabel, subsLabel])
@@ -111,14 +111,14 @@ final class VideoInfoCell: UITableViewCell {
 
         // Description card
         descStats.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        descStats.textColor = .white
+        descStats.textColor = Theme.text
         descText.font = UIFont.systemFont(ofSize: 13)
-        descText.textColor = UIColor(white: 0.85, alpha: 1)
+        descText.textColor = Theme.text.withAlphaComponent(0.85)
         descText.numberOfLines = 3
         let more = UILabel()
         more.text = "…mehr"
         more.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        more.textColor = .white
+        more.textColor = Theme.text
         let descStack = UIStackView(arrangedSubviews: [descStats, descText, more])
         descStack.axis = .vertical
         descStack.spacing = 4
@@ -127,7 +127,7 @@ final class VideoInfoCell: UITableViewCell {
 
         // Comments card
         commentsTitle.font = UIFont.systemFont(ofSize: 14, weight: .bold)
-        commentsTitle.textColor = .white
+        commentsTitle.textColor = Theme.text
         commentAvatar.layer.cornerRadius = 12
         commentAvatar.clipsToBounds = true
         commentAvatar.backgroundColor = Theme.bg
@@ -136,7 +136,7 @@ final class VideoInfoCell: UITableViewCell {
         commentAvatar.widthAnchor.constraint(equalToConstant: 24).isActive = true
         commentAvatar.heightAnchor.constraint(equalToConstant: 24).isActive = true
         commentText.font = UIFont.systemFont(ofSize: 13)
-        commentText.textColor = UIColor(white: 0.85, alpha: 1)
+        commentText.textColor = Theme.text.withAlphaComponent(0.85)
         commentText.numberOfLines = 2
         let commentRow = UIStackView(arrangedSubviews: [commentAvatar, commentText])
         commentRow.axis = .horizontal
@@ -191,10 +191,11 @@ final class VideoInfoCell: UITableViewCell {
         subscribeButton.isHidden = video.authorId == nil
         Theme.chip(subscribeButton, subscribed ? "Abonniert" : "Abonnieren", light: !subscribed)
 
-        Theme.chip(likeButton, "👍 " + (details?.likeText ?? "Mag ich"), light: liked)
-        Theme.chip(shareButton, "↗︎ Teilen")
-        Theme.chip(saveButton, favorite ? "♥ Gespeichert" : "♡ Speichern")
-        Theme.chip(qualityButton, "⚙ " + (quality ?? "Qualität"))
+        Theme.chip(likeButton, details?.likeText ?? "Mag ich", light: liked, icon: Icons.vec(18, Icons.drawThumbUp))
+        Theme.chip(shareButton, "Teilen", icon: Icons.vec(18, Icons.drawShare))
+        Theme.chip(saveButton, favorite ? "Gespeichert" : "Speichern",
+                   icon: Icons.vec(18, favorite ? Icons.drawBookmarkFilled : Icons.drawBookmark))
+        Theme.chip(qualityButton, quality ?? "Qualität", icon: Icons.vec(18, Icons.drawGear))
         downloadId = video.videoId
         updateDownload()
 
@@ -226,8 +227,10 @@ final class VideoInfoCell: UITableViewCell {
     @objc private func updateDownload() {
         guard let id = downloadId else { return }
         let text = Downloads.shared.buttonText(id)
-        if downloadButton.title(for: .normal) == text { return }
-        Theme.chip(downloadButton, text, light: Downloads.shared.item(id) != nil)
+        if downloadButton.title(for: .normal) == text.replacingOccurrences(of: "⬇ ", with: "") { return }
+        let plain = text.replacingOccurrences(of: "⬇ ", with: "")
+        Theme.chip(downloadButton, plain, light: Downloads.shared.item(id) != nil,
+                   icon: plain.hasPrefix("✓") ? nil : Icons.vec(18, { Icons.download.draw(in: CGRect(x: 0, y: 0, width: 24, height: 24)) }))
     }
     @objc private func descTapped() { onDescription?() }
     @objc private func commentsTapped() { onComments?() }

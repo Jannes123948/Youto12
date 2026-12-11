@@ -998,7 +998,7 @@ final class DownloadIndicatorButton: UIButton {
         super.init(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
         setImage(Icons.download, for: .normal)
         tintColor = Theme.text
-        for (l, c) in [(track, UIColor(white: 1, alpha: 0.2)), (ring, Theme.accent)] {
+        for (l, c) in [(track, Theme.text.withAlphaComponent(0.2)), (ring, Theme.accent)] {
             l.fillColor = UIColor.clear.cgColor
             l.strokeColor = c.cgColor
             l.lineWidth = 2.5
@@ -1059,7 +1059,7 @@ final class DownloadProgressViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         tableView.backgroundColor = Theme.bg
-        tableView.separatorColor = UIColor(white: 1, alpha: 0.08)
+        tableView.separatorColor = Theme.separator
         tableView.rowHeight = 76
         tableView.register(DownloadProgressCell.self, forCellReuseIdentifier: "p")
         let footer = UIButton(type: .system)
@@ -1131,7 +1131,7 @@ final class DownloadProgressCell: UITableViewCell {
         detail.font = .systemFont(ofSize: 13)
         detail.textColor = Theme.secondary
         bar.progressTintColor = Theme.accent
-        bar.trackTintColor = UIColor(white: 1, alpha: 0.15)
+        bar.trackTintColor = Theme.text.withAlphaComponent(0.15)
         for v in [title, detail, bar] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(v)

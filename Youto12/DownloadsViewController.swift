@@ -101,12 +101,12 @@ final class DownloadsViewController: UIViewController, UITableViewDataSource, UI
         let bytes = list.reduce(Int64(0)) { $0 + $1.bytes }
         cell.textLabel?.text = shorts ? "Shorts" : "Videos"
         cell.textLabel?.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
-        cell.textLabel?.textColor = .white
+        cell.textLabel?.textColor = Theme.text
         cell.detailTextLabel?.text = "\(list.count) " + (shorts ? (list.count == 1 ? "Short" : "Shorts") : (list.count == 1 ? "Video" : "Videos"))
             + (bytes > 0 ? " · " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) : "")
         cell.detailTextLabel?.textColor = Theme.secondary
         cell.imageView?.image = shorts ? Icons.shorts : Icons.folder
-        cell.imageView?.tintColor = shorts ? Theme.accent : .white
+        cell.imageView?.tintColor = shorts ? Theme.accent : Theme.text
         cell.backgroundColor = Theme.bg
         cell.accessoryType = .disclosureIndicator
         return cell

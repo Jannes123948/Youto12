@@ -51,7 +51,7 @@ class VideoListViewController: UIViewController, UITableViewDataSource, UITableV
         table.register(FeedCell.self, forCellReuseIdentifier: FeedCell.reuse)
         table.register(ChannelCell.self, forCellReuseIdentifier: ChannelCell.reuse)
         table.register(ShortsShelfCell.self, forCellReuseIdentifier: ShortsShelfCell.reuse)
-        refresher.tintColor = .white
+        refresher.tintColor = Theme.text
         refresher.addTarget(self, action: #selector(pulledToRefresh), for: .valueChanged)
         table.refreshControl = refresher
         NotificationCenter.default.addObserver(self, selector: #selector(regionChanged),

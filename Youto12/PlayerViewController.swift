@@ -18,16 +18,23 @@ final class PaddedLabel: UILabel {
 
 /// Video page. Lives as a child of the `MainTabBarController` and can shrink to a mini player.
 final class PlayerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, AVPlayerViewControllerDelegate,
-                                  UIGestureRecognizerDelegate {
+                                  UIGestureRecognizerDelegate, AVPictureInPictureControllerDelegate {
     weak var host: MainTabBarController?
 
-    private(set) var video: Video
-    private var details: VideoDetails?
+    private(set) var video: Video { didSet { refreshPlayerInfo() } }
+    private var details: VideoDetails? { didSet { refreshPlayerInfo() } }
     private var errorText: String?
     private var isLoadingDetails = false
     private var comments: [Comment] = []
     private var commentsNext: String?
-    private var liked = false
+    private var liked = false { didSet { refreshPlayerInfo() } }
+    private var disliked = false { didSet { refreshPlayerInfo() } }
+    /// own player (Einstellungen → "Youto12-Player"), instead of AVPlayerViewController
+    private var playerView: VideoPlayerView?
+    private var fullPlayer: FullscreenPlayerController?
+    private var ownPiP: AVPictureInPictureController?
+    /// videos watched before on this page (⏮)
+    private var previousVideos: [Video] = []
     private var generation = 0
     private var pipActive = false
     private var wasPlaying = false
@@ -44,7 +51,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     private let table = UITableView(frame: .zero, style: .plain)
     private let miniBar = UIView()
     /// Frosted background of the mini player (like the bars at the top): the list shows through blurred
-    private let miniBlur = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+    private let miniBlur = UIVisualEffectView(effect: UIBlurEffect(style: Theme.dark ? .dark : .extraLight))
     private let miniTitle = UILabel()
     private let miniAuthor = UILabel()
     private let miniPlay = UIButton(type: .system)
@@ -104,20 +111,42 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         videoBox.backgroundColor = .black
         videoBox.clipsToBounds = true
         view.addSubview(videoBox)
-        addChild(avc)
-        avc.view.frame = videoBox.bounds
-        avc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        videoBox.addSubview(avc.view)
-        avc.didMove(toParent: self)
-        avc.player = pm.player
-        avc.delegate = self
-        avc.allowsPictureInPicturePlayback = true
-        if #available(iOS 14.2, *) {
-            // iPhone with iOS 14+: picture in picture starts by itself when the app is left
-            avc.canStartPictureInPictureAutomaticallyFromInline = true
+        let overlayHost: UIView?
+        if Settings.ownPlayer {
+            let pv = VideoPlayerView(mode: .inline)
+            pv.frame = videoBox.bounds
+            pv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            videoBox.addSubview(pv)
+            pv.attach(pm.player)
+            wire(pv)
+            playerView = pv
+            overlayHost = pv.overlay
+            if AVPictureInPictureController.isPictureInPictureSupported(),
+               let pip = AVPictureInPictureController(playerLayer: pv.playerLayer) {
+                pip.delegate = self
+                if #available(iOS 14.2, *) { pip.canStartPictureInPictureAutomaticallyFromInline = true }
+                ownPiP = pip
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(deviceRotated),
+                                                   name: UIDevice.orientationDidChangeNotification, object: nil)
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        } else {
+            addChild(avc)
+            avc.view.frame = videoBox.bounds
+            avc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            videoBox.addSubview(avc.view)
+            avc.didMove(toParent: self)
+            avc.player = pm.player
+            avc.delegate = self
+            avc.allowsPictureInPicturePlayback = true
+            if #available(iOS 14.2, *) {
+                // iPhone with iOS 14+: picture in picture starts by itself when the app is left
+                avc.canStartPictureInPictureAutomaticallyFromInline = true
+            }
+            avc.updatesNowPlayingInfoCenter = false
+            overlayHost = avc.contentOverlayView
         }
-        avc.updatesNowPlayingInfoCenter = false
-        if let overlay = avc.contentOverlayView {
+        if let overlay = overlayHost {
             audioCover.frame = overlay.bounds
             audioCover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             audioCover.contentMode = .scaleAspectFit
@@ -149,6 +178,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         inlineTap.cancelsTouchesInView = false
         inlineTap.delegate = self
         videoBox.addGestureRecognizer(inlineTap)
+        inlineTap.isEnabled = playerView == nil          // the own player handles its taps itself
         self.inlineTap = inlineTap
         setInlineControls(visible: true)
         let swipeDown = UISwipeGestureRecognizer(target: self, action: #selector(collapseTapped))
@@ -173,13 +203,13 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         view.insertSubview(miniBlur, at: 0)
         miniBar.backgroundColor = .clear
         miniTitle.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
-        miniTitle.textColor = .white
+        miniTitle.textColor = Theme.text
         miniAuthor.font = UIFont.systemFont(ofSize: 12)
         miniAuthor.textColor = Theme.secondary
-        Icons.set(miniPlay, Icons.play)
+        Icons.set(miniPlay, Icons.play, tint: Theme.text)
         miniPlay.imageEdgeInsets = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
         miniPlay.addTarget(self, action: #selector(miniPlayTapped), for: .touchUpInside)
-        Icons.set(miniClose, Icons.close)
+        Icons.set(miniClose, Icons.close, tint: Theme.text)
         miniClose.imageEdgeInsets = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
         miniClose.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         for v in [miniTitle, miniAuthor, miniPlay, miniClose] as [UIView] { miniBar.addSubview(v) }
@@ -221,6 +251,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         isMini = mini
         guard isViewLoaded, videoTap != nil else { return }
         avc.showsPlaybackControls = !mini
+        playerView?.controlsEnabled = !mini
         videoTap.isEnabled = mini
         webPlayer?.isUserInteractionEnabled = !mini
         updateMini()
@@ -256,13 +287,15 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             miniProgress.isHidden = true
             view.backgroundColor = Theme.bg
             miniBlur.isHidden = true
-            collapseButton.isHidden = false
-            gearButton.isHidden = false
+            collapseButton.isHidden = playerView != nil
+            gearButton.isHidden = playerView != nil
             // ⌄ just above the video, a little below the status bar; the video moves down by that much
             // The page is a child of the tab controller and gets no safe area from iOS (tested in the simulator:
             // 0 on iPhone 12 Pro → ⌄ sat in the status bar). So take the status bar height from the window.
             let top = max(safe.top, view.window?.safeAreaInsets.top ?? 0, UIApplication.shared.statusBarFrame.height)
-            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: top + Layout.collapseGap + Layout.collapseHeight)
+            // own player: ⌄ sits in the video, the strip is only the status bar
+            let row = playerView == nil ? Layout.collapseGap + Layout.collapseHeight : 0
+            topStrip.frame = CGRect(x: 0, y: 0, width: w, height: top + row)
             collapseButton.frame = CGRect(x: 6 + safe.left, y: top + Layout.collapseGap,
                                           width: 48, height: Layout.collapseHeight)
             let available = h - topStrip.frame.maxY - 120
@@ -355,6 +388,11 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     // MARK: Loading & playback
 
     func load(_ v: Video) {
+        if v.videoId != video.videoId {
+            previousVideos.append(video)
+            if previousVideos.count > 30 { previousVideos.removeFirst() }
+        }
+        disliked = false
         video = v
         comments = []
         commentsNext = nil
@@ -989,6 +1027,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
 
     @objc private func storeChanged() {
         // Always reload completely (partial updates can crash while the row count changes)
+        refreshPlayerInfo()
         table.reloadData()
     }
 
@@ -1008,14 +1047,14 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         wasPlaying = isPlaying
         if wasPlaying { PlayerManager.activateAudio() }
         guard Settings.backgroundAudio, !pipActive, wasPlaying, pm.current != nil, !autoPiP else { return }
-        avc.player = nil
+        attachPicture(false)
     }
 
     @objc private func appDidEnterBackground() {
         guard Settings.backgroundAudio, !pipActive, wasPlaying, pm.current != nil else { return }
         let keepPlaying = { [weak self] in
             guard let self = self, !self.pipActive else { return }
-            self.avc.player = nil
+            self.attachPicture(false)
             PlayerManager.activateAudio()
             self.pm.player.play()
             self.pm.updateNowPlaying()
@@ -1029,14 +1068,193 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
     }
 
     @objc private func appDidBecomeActive() {
-        if avc.player == nil { avc.player = pm.player }
+        attachPicture(true)
+    }
+
+    /// picture on/off at the visible player (off: iOS keeps playing the sound in the background)
+    private func attachPicture(_ on: Bool) {
+        if let pv = playerView {
+            pv.showsVideo = on
+            fullPlayer?.playerView.showsVideo = on
+        } else if on {
+            if avc.player == nil { avc.player = pm.player }
+        } else {
+            avc.player = nil
+        }
+    }
+
+    // MARK: Own player (Youto12-Player)
+
+    private func wire(_ pv: VideoPlayerView) {
+        pv.onCollapse = { [weak self] in self?.collapseTapped() }
+        pv.onGear = { [weak self] in self?.showPlayerMenu() }
+        pv.onCaptions = { [weak self] in self?.showCaptionMenu() }
+        pv.onPrevious = { [weak self] in self?.playPrevious() }
+        pv.onNext = { [weak self] in self?.playNext() }
+        pv.onFullscreen = { [weak self] in self?.toggleFullscreen() }
+        pv.onLike = { [weak self] in self?.toggleLike() }
+        pv.onDislike = { [weak self] in self?.toggleDislike() }
+        pv.onSave = { [weak self] in
+            guard let self = self else { return }
+            Store.shared.toggleFavorite(self.video)
+            self.refreshPlayerInfo()
+        }
+        // these open a page of their own: from full screen back to the video page first
+        pv.onComments = { [weak self] in self?.leaveFullscreen { self?.showComments() } }
+        pv.onShare = { [weak self] _ in
+            self?.leaveFullscreen {
+                guard let self = self else { return }
+                self.share(from: self.playerView ?? self.videoBox)
+            }
+        }
+        pv.onMore = { [weak self] in
+            self?.leaveFullscreen {
+                guard let self = self else { return }
+                self.showVideoMenu(self.video)
+            }
+        }
+        pv.onMoreVideos = { [weak self] in
+            self?.leaveFullscreen {
+                guard let self = self, (self.details?.recommended.count ?? 0) > 0 else { return }
+                self.table.scrollToRow(at: IndexPath(row: 0, section: 1), at: .top, animated: true)
+            }
+        }
+        pv.setTitle(video.title, channel: video.author)
+    }
+
+    private var nextVideo: Video? {
+        return details?.recommended.first { $0.isShort != true }
+    }
+
+    /// title, like/save state and the next video in both players
+    private func refreshPlayerInfo() {
+        for pv in [playerView, fullPlayer?.playerView].compactMap({ $0 }) {
+            pv.setTitle(video.title, channel: video.author)
+            pv.setLiked(liked, disliked: disliked)
+            pv.setSaved(Store.shared.isFavorite(video.videoId))
+            pv.setNextVideo(nextVideo)
+            pv.setHasNext(nextVideo != nil)
+        }
+    }
+
+    private func playPrevious() {
+        // like the usual apps: more than 3 s in → to the start, otherwise the video before
+        if pm.position > 3 || previousVideos.isEmpty {
+            pm.player.seek(to: .zero)
+            return
+        }
+        let v = previousVideos.removeLast()
+        load(v)
+        previousVideos.removeLast()           // load() put the current one on the stack
+    }
+
+    private func playNext() {
+        guard let v = nextVideo else { return }
+        load(v)
+    }
+
+    private func showCaptionMenu() {
+        let captions = details?.captions ?? []
+        let activeURL = activeCaption?.url
+        var list = [MenuEntry("Aus", checked: activeURL == nil) { [weak self] in self?.setCaption(nil) }]
+        for t in captions {
+            list.append(MenuEntry(t.name, checked: t.url == activeURL) { [weak self] in self?.setCaption(t) })
+        }
+        if captions.isEmpty { list.append(MenuEntry("Keine Untertitel verfügbar")) }
+        presenter.presentMenu(list)
+    }
+
+    private func toggleDislike() {
+        guard Account.isLoggedIn else {
+            presenter.showAlert("Anmelden", "Dafür melde dich mit Google an: Mediathek → ⚙ → „Mit Google anmelden“.")
+            return
+        }
+        let id = video.videoId
+        InnerTube.shared.dislike(id, remove: disliked) { [weak self] ok in
+            guard let self = self, self.video.videoId == id, ok else { return }
+            self.disliked.toggle()
+            if self.disliked { self.liked = false }
+            self.table.reloadData()
+        }
+    }
+
+    // MARK: Full screen with the own player
+
+    private func toggleFullscreen() {
+        if fullPlayer != nil { leaveFullscreen(nil) } else { enterFullscreen() }
+    }
+
+    private var videoIsPortrait: Bool {
+        let s = pm.player.currentItem?.presentationSize ?? .zero
+        return s.height > s.width && s.width > 0
+    }
+
+    private func enterFullscreen() {
+        guard fullPlayer == nil, !isMini, presentedViewController == nil, host?.presentedViewController == nil else { return }
+        let fs = FullscreenPlayerController(portraitVideo: videoIsPortrait)
+        fs.playerView.attach(pm.player)
+        wire(fs.playerView)
+        fullPlayer = fs
+        fullscreenVC = fs
+        moveOverlay(to: fs.playerView.overlay)
+        refreshPlayerInfo()
+        (host ?? self).present(fs, animated: true, completion: nil)
+    }
+
+    /// closes the full screen (if open), then `then`
+    private func leaveFullscreen(_ then: (() -> Void)?) {
+        guard let fs = fullPlayer else { then?(); return }
+        fullPlayer = nil
+        fullscreenVC = nil
+        if let pv = playerView { moveOverlay(to: pv.overlay) }
+        fs.dismiss(animated: true) {
+            fs.playerView.detach()
+            then?()
+        }
+    }
+
+    /// cover picture and subtitles into the visible player
+    private func moveOverlay(to overlay: UIView) {
+        audioCover.removeFromSuperview()
+        audioCover.frame = overlay.bounds
+        overlay.addSubview(audioCover)
+        subtitleLabel.removeFromSuperview()
+        overlay.addSubview(subtitleLabel)
+        NSLayoutConstraint.activate([
+            subtitleLabel.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            subtitleLabel.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -40),
+            subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.9)
+        ])
+    }
+
+    /// turning the phone: landscape → full screen, upright → back (only for landscape videos)
+    @objc private func deviceRotated() {
+        guard playerView != nil, !isMini, view.window != nil, !videoIsPortrait, pm.current != nil else { return }
+        switch UIDevice.current.orientation {
+        case .landscapeLeft, .landscapeRight:
+            if fullPlayer == nil && host?.presentedViewController == nil { enterFullscreen() }
+        case .portrait:
+            if fullPlayer != nil { leaveFullscreen(nil) }
+        default:
+            break
+        }
+    }
+
+    // picture in picture of the own player
+    func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
+        pipActive = true
+        attachPicture(true)
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+        pipActive = false
     }
 
     // MARK: Picture in picture (iPad; iPhone from iOS 14)
 
     func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
         pipActive = true
-        if avc.player == nil { avc.player = pm.player }
+        attachPicture(true)
     }
 
     func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
