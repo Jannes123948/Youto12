@@ -147,7 +147,10 @@ final class PlayerManager: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(poVariantsDropped(_:)), name: .poVariantsDropped, object: nil)
         // use our DEFAULT track (preferred language), not the iPhone's system language
         player.appliesMediaSelectionCriteriaAutomatically = false
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkStuck() }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.checkStuck()
+            self?.checkStart()
+        }
         setupRemoteCommands()
         LocalProxy.shared.onLog = { [weak self] line in
             DispatchQueue.main.async {
@@ -221,6 +224,9 @@ final class PlayerManager: NSObject {
         forbiddenTimes = []
         forceRecovery = false
         recoveryWork?.cancel()
+        startStuckSince = nil
+        startNudged = false
+        if !isRecovery { startRebuilt = false }
         saveProgress()
         if current?.video.videoId != d.video.videoId {
             watchedSeconds = 0
@@ -338,6 +344,43 @@ final class PlayerManager: NSObject {
     private var stuckSince: Date?
     private var stuckAt = -1.0
     private var quickRebuilds = 0
+
+    /// A new video that does not start (user: black, no sound; pulling the time back got it going):
+    /// after 4 s jump to where it is (like the user's seek), after 10 s build the player again (once).
+    private var startStuckSince: Date?
+    private var startNudged = false
+    private var startRebuilt = false
+
+    private func checkStart() {
+        guard let d = current, let o = currentOption, !recovering, let item = player.currentItem,
+              player.rate > 0, player.timeControlStatus != .playing, position <= 0.5, item.status != .failed else {
+            startStuckSince = nil
+            return
+        }
+        guard let since = startStuckSince else {
+            startStuckSince = Date()
+            return
+        }
+        let waited = Date().timeIntervalSince(since)
+        if waited >= 4 && !startNudged {
+            startNudged = true
+            errorLog.append("Start hängt → neu angesprungen")
+            let t = CMTime(seconds: max(0, position) + 0.05, preferredTimescale: 600)
+            player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.player.play()
+                    if self.speed != 1 { self.player.rate = self.speed }
+                }
+            }
+        } else if waited >= 10 && !startRebuilt {
+            startRebuilt = true
+            startStuckSince = nil
+            errorLog.append("Start hängt weiter → Player neu aufgebaut")
+            play(d, options: options, option: o, startAt: 0, isRecovery: true)
+            onReloaded?()
+        }
+    }
 
     private func checkStuck() {
         guard let d = current, let o = currentOption, !recovering, let item = player.currentItem,

@@ -255,7 +255,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         avc.showsPlaybackControls = !mini
         playerView?.controlsEnabled = !mini
         videoTap.isEnabled = mini
-        webPlayer?.isUserInteractionEnabled = !mini
+        webPlayer?.isUserInteractionEnabled = !mini && (webPlayer?.alpha ?? 0) > 0.5
         updateMini()
         view.setNeedsLayout()
     }
@@ -567,7 +567,9 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
             webPlayer = w
             keepControlsOnTop()
         }
-        w.isUserInteractionEnabled = !isMini
+        // invisible while it only fetches the stream: no touches (it lay over the Youto12 player and took
+        // the taps – user: black, and pulling the time did nothing)
+        w.isUserInteractionEnabled = false
         // YouTube's player only fetches the stream (muted, invisible); the iOS player shows it.
         // Without a direct address after 12 s, the web player itself stays (with sound).
         w.alpha = 0.01
@@ -576,6 +578,7 @@ final class PlayerViewController: UIViewController, UITableViewDataSource, UITab
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak w] in
             guard let self = self, let w = w, self.webPlayer === w, w.videoId == id, w.alpha < 1 else { return }
             w.alpha = 1
+            w.isUserInteractionEnabled = !self.isMini
             w.unmute()
             self.updateQualityUI()
         }
