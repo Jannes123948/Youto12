@@ -320,7 +320,8 @@ final class ShortCell: UICollectionViewCell {
 
 /// Vertical Shorts player. As a tab: "Discover" (shorts search across topics) and "Subscriptions" (shorts from your subscribed channels).
 /// Opened from a list: plays exactly those shorts.
-final class ShortsViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+final class ShortsViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout,
+    UIGestureRecognizerDelegate {
     private enum Mode { case feed, fixed }
 
     static let topics = ["shorts", "lustig", "tiere", "musik", "gaming", "fußball", "kochen", "comedy",
@@ -438,7 +439,16 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
             collection.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collection.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
-        collection.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(togglePause)))
+        // tap = pause, double tap = like with a big heart (like YouTube). Taps on buttons stay with the buttons
+        // (user: liking or subscribing paused the Short).
+        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
+        double.numberOfTapsRequired = 2
+        double.delegate = self
+        collection.addGestureRecognizer(double)
+        let single = UITapGestureRecognizer(target: self, action: #selector(togglePause))
+        single.delegate = self
+        single.require(toFail: double)
+        collection.addGestureRecognizer(single)
         installOverlay(guide)
 
         observePlayer()
@@ -1254,6 +1264,52 @@ final class ShortsViewController: UIViewController, UICollectionViewDataSource, 
         let one = (g?.options.count ?? 0) <= 1
         presentMenu(list, title: one ? "Tonspur (nur für diesen Short) – dieser Short hat nur eine Tonspur"
                                      : "Tonspur (nur für diesen Short)")
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var v = touch.view
+        while let x = v, !(x is ShortCell), x !== collection {
+            // buttons, and pictures/labels with their own tap (channel, audio note)
+            if x is UIControl || !(x.gestureRecognizers ?? []).isEmpty { return false }
+            v = x.superview
+        }
+        return true
+    }
+
+    @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
+        guard current >= 0, current < items.count else { return }
+        showHeart(at: g.location(in: view))
+        let id = items[current].videoId
+        if !isLiked(id) { toggleLike(current) }      // a double tap never takes the like away
+    }
+
+    /// big red heart where the finger was; grows, wobbles a little and fades
+    private func showHeart(at p: CGPoint) {
+        let size: CGFloat = 110
+        let heart = UIImageView(image: Icons.vec(size, Icons.drawHeartFilled))
+        heart.tintColor = Theme.accent
+        heart.frame = CGRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)
+        heart.layer.shadowColor = UIColor.black.cgColor
+        heart.layer.shadowOpacity = 0.3
+        heart.layer.shadowRadius = 6
+        heart.isUserInteractionEnabled = false
+        let angle = CGFloat.random(in: -0.35...0.35)
+        heart.transform = CGAffineTransform(rotationAngle: angle).scaledBy(x: 0.3, y: 0.3)
+        heart.alpha = 0
+        view.addSubview(heart)
+        UIView.animate(withDuration: 0.18, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0.8, options: [], animations: {
+            heart.alpha = 1
+            heart.transform = CGAffineTransform(rotationAngle: angle).scaledBy(x: 1.15, y: 1.15)
+        }, completion: { _ in
+            UIView.animate(withDuration: 0.12, animations: {
+                heart.transform = CGAffineTransform(rotationAngle: angle)
+            }, completion: { _ in
+                UIView.animate(withDuration: 0.4, delay: 0.25, options: [], animations: {
+                    heart.alpha = 0
+                    heart.transform = CGAffineTransform(rotationAngle: angle).translatedBy(x: 0, y: -60).scaledBy(x: 1.3, y: 1.3)
+                }, completion: { _ in heart.removeFromSuperview() })
+            })
+        })
     }
 
     @objc private func togglePause() {
