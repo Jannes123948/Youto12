@@ -9,7 +9,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
   Shorts-Ersatzquellen, Anmelde-Fix), `v0.0.5.6` (Shorts: normale Tonspur, Zeitlimit), `v0.0.6` (lokaler Stream-Proxy),
   `v0.0.7` (Shorts: erste 10 s vorladen, kein Neulade-Kreislauf),
   `v0.0.7.2` (Client-Wechsel im Proxy gegen 1:02), `v0.0.8` (vier Wiedergabe-Wege ①–④),
-  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), `v0.2.5` (⋮ überall rechts, Download-Symbol oben), `v0.2.6` (Download-Quelle/③-Downloads, Warteschlange, Wiederholen), `v0.2.7` (⌄ über dem Video, Start-Tab rot, Shorts-Ton immer), `v0.2.8` (③ lässt abgelehnte Stufen weg), `v0.2.9` (Download-Quellen als Kette, Fehler sichtbar, Nur Ton über ③), `v0.3.0` (Shorts-Downloads, Ordner Videos/Shorts, Startseite offline), `v0.3.1` (Youto12-Player, Hell/Dunkel), `v0.3.2` (Shorts-Oberfläche neu, Kommentare schreiben), `v0.3.3` (Weitere Videos im Vollbild, Restzeit, Von vorne), `v0.3.5` (aktuell, Shorts-Doppeltippen = Herz, Start-Wächter, ③-Download mit Ersatzquelle; 0.3.4 ohne Release), jeweils mit unsignierter `Youto12.ipa`
+  `v0.0.8.1` (Shorts-Vorladen repariert), `v0.0.8.2` (① spielt im iOS-Player), `v0.0.8.3` (Hintergrund/Bild-in-Bild), `v0.0.9` (Tonspuren/KI-Synchronisation, Symbole, Vollbild-⚙), `v0.0.9.1` (Automatisch = Pi/Web), `v0.0.9.2` (Automatisch = Pi → Android-VR → Web, BotGuard-Fix), `v0.1.0` (③ = Web-HLS mit Anmeldung + PO-Token), `v0.1.5` (Sprachwahl überall, Shorts-Vorladen), `v0.1.6` (③ mit Konto-Token, lange Shorts), `v0.2.0` (Anmelde-Nachfrage bei ③), `v0.2.2` (③ ohne Stream-Token, Pi-Bild-Fix), `v0.2.3` (Shorts vorgepuffert, frischer Feed, ③ schneller), `v0.2.4` (Downloads, Suchvorschläge, ③-Löser einmal übersetzt, Sprache pro Video), `v0.2.5` (⋮ überall rechts, Download-Symbol oben), `v0.2.6` (Download-Quelle/③-Downloads, Warteschlange, Wiederholen), `v0.2.7` (⌄ über dem Video, Start-Tab rot, Shorts-Ton immer), `v0.2.8` (③ lässt abgelehnte Stufen weg), `v0.2.9` (Download-Quellen als Kette, Fehler sichtbar, Nur Ton über ③), `v0.3.0` (Shorts-Downloads, Ordner Videos/Shorts, Startseite offline), `v0.3.1` (Youto12-Player, Hell/Dunkel), `v0.3.2` (Shorts-Oberfläche neu, Kommentare schreiben), `v0.3.3` (Weitere Videos im Vollbild, Restzeit, Von vorne), `v0.3.5` (Shorts-Doppeltippen = Herz, Start-Wächter, ③-Download mit Ersatzquelle; 0.3.4 ohne Release), `v0.3.6` (aktuell, Start-Wächter wechselt den Weg + Meldung mit Grund), jeweils mit unsignierter `Youto12.ipa`
 - Lokal: Git und GitHub CLI (`gh` als Jannes123948 angemeldet), Python 3.12 + Pillow.
 - Entwickelt wird auf **Windows** (kein Xcode lokal!). Gebaut wird nur über GitHub Actions (macOS-Runner).
 - Installation beim Nutzer: Sideloadly / AltStore.
@@ -19,7 +19,7 @@ Sprache der App, der Commits und der Kommunikation mit dem Nutzer: **Deutsch**.
 
 ## Stand 11.12.2026 – hier weitermachen
 
-- **Aktuell: `v0.3.5`**, alle Builds grün, auf dem Gerät **ungetestet** (0.3.1–0.3.3 an einem Tag).
+- **Aktuell: `v0.3.6`**, alle Builds grün, auf dem Gerät **ungetestet** (0.3.1–0.3.3 an einem Tag).
 - Zuerst Rückmeldung holen: Youto12-Player (Hoch/Quer, Weitere Videos, Restzeit, Von vorne), Hell/Dunkel,
   Shorts-Oberfläche + Ladezeit (vorher ~20 s), Like-/Abozahl, Kommentare schreiben (echtes Konto!), Abo auf YouTube.
 - Offen/ungetestet: `createComment` baut die Parameter selbst (YouTube.js-Protobuf), falls YouTube keine liefert;
@@ -252,6 +252,9 @@ Invidious (0.0.1) war ein Fehlschlag: Öffentliche Instanzen sperren ihre API (H
   **Weiterhin offen:** Abbruch bei 1:02 (Bild steht, Ton weg).
 - **0.0.8**: Vier umschaltbare Wiedergabe-Wege: ① Web-Player, ② TV-Client + Signatur-Löser, ③ PO-Token (BotGuard),
   ④ eigener Invidious-Server. Tests auf macOS: Signatur-Löser, Web-Player.
+- **0.3.6:** Nutzer: neues Video im Youto12-Player schwarz + stumm, auch Zurückschieben hilft nicht (Ursache offen).
+  `checkStart`: 4 s neu anspringen → 10 s neu aufbauen → nächster Weg (`autoFallBack` / Pi `markUnreachable`) →
+  Meldung `startDiagnosis` (Weg, Qualität, Status, reasonForWaitingToPlay, HTTP-Fehler). **Foto dieser Meldung holen.**
 - **0.3.5:** Shorts: Tipp-Geste ignoriert Knöpfe/Bilder mit eigener Geste (Like/Abo pausierte das Short), Doppeltippen
   = Mag ich + Herz-Animation (`showHeart`). Aus 0.3.4: `PlayerManager.checkStart` (neues Video hängt bei 0 s → nach 4 s
   neu anspringen, nach 10 s neu aufbauen), unsichtbarer Web-Player ohne Berührungen, `LocalProxy.whenReady` (Download
